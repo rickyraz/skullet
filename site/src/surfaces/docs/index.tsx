@@ -795,29 +795,41 @@ const { data } = useLazyFetch("/api/user");
       <div className={styles.recipe}>
         <h3>SolidJS</h3>
         <p>
-          In Solid 2, render the list once and hand that same node to{" "}
-          <code>show()</code>, so it stays reactive. Put the sample inside the
-          element, and give a reload a copy of the list to measure.
+          In Solid 2, pass the async memo itself, like{" "}
+          <code>{"createMemo(() => fetchResults(query()))"}</code>. Render the
+          list once and hand that same node to <code>show()</code>, so it stays
+          reactive; <code>isPending</code> brings the skeleton back while a new
+          answer loads.
         </p>
         <CodeBlock
-          code={`import { For, createEffect } from "solid-js";
+          code={`import { Errored, For, Loading, createEffect, isPending } from "solid-js";
 import "skullet/element";
 
 export function Results(props) {
   let reveal;
   const list = (
     <ul>
-      <For each={props.items} fallback={<li>No results.</li>}>
-        {(item) => <li>{item.title}</li>}
-      </For>
+      <Errored
+        fallback={(_, retry) => (
+          <li>
+            Could not load results. <button onClick={retry}>Retry</button>
+          </li>
+        )}
+      >
+        <Loading>
+          <For each={props.items()} fallback={<li>No results.</li>}>
+            {(item) => <li>{item.title}</li>}
+          </For>
+        </Loading>
+      </Errored>
     </ul>
   );
 
   createEffect(
-    () => props.loading,
-    (loading, wasLoading) => {
-      if (!loading) reveal.show(list);
-      else if (wasLoading === false) reveal.load(list.cloneNode(true));
+    () => isPending(props.items),
+    (pending) => {
+      if (pending) reveal.load(list.cloneNode(true));
+      else reveal.show(list);
     },
   );
 
@@ -831,8 +843,11 @@ export function Results(props) {
 }`}
         />
         <p>
-          Keep the last <code>items</code> through a reload, or after a failed
-          one, and the skeleton takes their shape.
+          <code>Loading</code> and <code>Errored</code> sit inside the list, so
+          the first load holds nothing but the skeleton and the element is never
+          taken out of the page. To reload, call <code>affects(items)</code>{" "}
+          then <code>refresh(items)</code>; a bare <code>refresh()</code> is
+          quiet and keeps the old results on screen.
         </p>
       </div>
     </Section>
