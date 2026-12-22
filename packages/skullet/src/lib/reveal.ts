@@ -21,6 +21,9 @@ export type RevealOptions = {
   nonce?: string;
 };
 
+type SkeletonOptions = Pick<GhostOptions, "exact" | "refetch">;
+type ContentOptions = Pick<MemoryOptions, "data" | "rendered" | "sample">;
+
 /** Shows a skeleton of content while it loads, then crossfades to the content itself. */
 export class Reveal {
   private current: HTMLElement | null = null;
@@ -37,10 +40,7 @@ export class Reveal {
   }
 
   /** Shows a skeleton measured from `content`, rendered from sample data, or else the shape last shown. */
-  load(
-    content?: Node | string,
-    options: Pick<GhostOptions, "exact" | "refetch"> = {},
-  ): HTMLElement {
+  load(content?: Node | string, options: SkeletonOptions = {}): HTMLElement {
     const loading = document.createElement("div");
     const ghost = document.createElement("div");
     ghost.setAttribute(ATTR_GHOST, "");
@@ -56,6 +56,33 @@ export class Reveal {
       status.textContent = this.options.label;
       pane.prepend(status);
     }
+    this.wait(loading, options);
+    return pane;
+  }
+
+  show(content: Node | string, options: ContentOptions = {}): HTMLElement {
+    const loading = this.element.getAttribute("aria-busy") === "true";
+    const pane = this.swap(content);
+    if (loading && this.options.onReveal)
+      this.arrival.then(this.options.onReveal);
+    this.element.removeAttribute("aria-busy");
+    this.watch(pane, options);
+    return pane;
+  }
+
+  /** Takes over a `pane` already drawn, perhaps by a server: a skeleton when given its `loading` element, or else content. */
+  adopt(
+    pane: HTMLElement,
+    loading?: HTMLElement | null,
+    options: ContentOptions = {},
+  ) {
+    this.current = pane;
+    if (loading) this.wait(loading);
+    else this.watch(pane, options);
+    this.arrival = fadeIn(pane, this.options.reveal, { initial: true });
+  }
+
+  private wait(loading: HTMLElement, options: SkeletonOptions = {}) {
     this.element.setAttribute("aria-busy", "true");
     const { id, remember, nonce } = this.options;
     this.ghost = new Ghost(loading, {
@@ -65,21 +92,11 @@ export class Reveal {
       nonce,
       settle: true,
     });
-    return pane;
   }
 
-  show(
-    content: Node | string,
-    options: Pick<MemoryOptions, "data" | "rendered" | "sample"> = {},
-  ): HTMLElement {
-    const loading = this.element.getAttribute("aria-busy") === "true";
-    const pane = this.swap(content);
-    if (loading && this.options.onReveal)
-      this.arrival.then(this.options.onReveal);
-    this.element.removeAttribute("aria-busy");
+  private watch(pane: HTMLElement, options: ContentOptions) {
     const { id, remember } = this.options;
     this.memory = new Memory(pane, { ...options, id, remember });
-    return pane;
   }
 
   private swap(content: Node | string) {
