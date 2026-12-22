@@ -5,12 +5,16 @@ import {
   ATTR_BAR,
   ATTR_OWN,
   ATTR_REVEAL,
+  ATTR_STATUS,
+  restyle,
   shimmer,
   skeletonBoxStyle,
   type MemoryOptions,
   type SkeletonBoxOptions,
+  shapeEra,
 } from "../lib";
 import {
+  inert,
   Loading,
   Pane,
   Settled,
@@ -20,6 +24,7 @@ import {
   useStyles,
 } from "./parts";
 import { useRemember } from "./config";
+import { StandIn } from "./standin";
 
 export type SkeletonBoxProps = SkeletonBoxOptions & {
   className?: string;
@@ -37,7 +42,9 @@ export const SkeletonBox = ({
   useStyles();
 
   useIsomorphicLayoutEffect(() => {
-    if (ref.current) shimmer(ref.current);
+    if (!ref.current) return;
+    restyle(ref.current);
+    shimmer(ref.current);
   }, []);
 
   return (
@@ -108,9 +115,13 @@ export function Skeleton<T>(props: SkeletonProps<T>) {
   const plain = render ? null : (props.children as React.ReactNode);
 
   // The last data shown, so a reload's skeleton has its exact shape — of the same `id` only
-  const last = React.useRef<{ id?: string; data: T } | null>(null);
+  const last = React.useRef<{ id?: string; data: T; era: number } | null>(null);
   useIsomorphicLayoutEffect(() => {
-    if (data != null) last.current = { id, data };
+    const { current } = last;
+    // Rendered again, the same data keeps its era: it may have been forgotten since
+    if (data != null && (current?.data !== data || current.id !== id)) {
+      last.current = { id, data, era: shapeEra() };
+    }
   });
 
   const show = (value: T | null | undefined) =>
@@ -127,13 +138,19 @@ export function Skeleton<T>(props: SkeletonProps<T>) {
   if (loading) {
     const previous = last.current;
     const real =
-      data ?? (previous && previous.id === id ? previous.data : null);
+      data ??
+      (previous && previous.id === id && previous.era === shapeEra()
+        ? previous.data
+        : null);
     key = "skeleton";
     node = skeleton ? (
-      // Marked as drawing its own skeleton, so the reveal treats it as one
-      <div {...{ [ATTR_OWN]: "" }} aria-hidden>
-        {skeleton}
-      </div>
+      <>
+        {label && <span {...{ [ATTR_STATUS]: "" }}>{label}</span>}
+        {/* Marked as drawing its own skeleton, so the reveal treats it as one */}
+        <div {...{ [ATTR_OWN]: "" }} aria-hidden {...inert}>
+          {skeleton}
+        </div>
+      </>
     ) : (
       <Loading
         id={id}
@@ -142,7 +159,11 @@ export function Skeleton<T>(props: SkeletonProps<T>) {
         remember={remember}
         label={label}
       >
-        {show(real ?? sample)}
+        {render && (real ?? sample) == null ? (
+          <StandIn render={render} id={id} remember={remember} />
+        ) : (
+          show(real ?? sample)
+        )}
       </Loading>
     );
   } else if (error) {

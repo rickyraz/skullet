@@ -1,9 +1,25 @@
 // Real localStorage: under Node 25, happy-dom's is shadowed by Node's own
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { commands, server } from "vitest/browser";
 import { bonesIn } from "@skullet/test-cases";
 import { Reveal } from "../reveal";
-import { forgetShapes, recallShape, rememberShape } from "../shapes";
+import {
+  forgetShapes,
+  recallShape,
+  recallStored,
+  rememberShape,
+  storeShapes,
+} from "../shapes";
 import { restore } from "../snapshot";
+
+declare module "vitest/browser" {
+  interface BrowserCommands {
+    liveNodes: () => Promise<number>;
+  }
+}
+
+const PIXEL =
+  "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
 
 const mount = (html: string) => {
   const element = document.body.appendChild(document.createElement("div"));
@@ -41,28 +57,85 @@ describe("remember: false", () => {
     reveal.destroy();
 
     forgetShapes({ persisted: false });
-    expect(recallShape("profile")).toBeNull();
-    expect(recallShape("inbox")).not.toBeNull();
+    expect(recallStored("profile")).toBeNull();
+    expect(recallStored("inbox")).not.toBeNull();
   });
 
-  it("draws from no remembered shape", () => {
+  it("draws from no remembered shape", async () => {
     rememberShape("profile", mount(`<p>Earlier</p>`));
     const root = mount("");
     const reveal = new Reveal(root, { id: "profile", remember: false });
     reveal.load(html(`<p>Mine</p><p>Mine</p>`));
+    await Promise.resolve();
     expect(bonesIn(root)).toHaveLength(2);
     reveal.destroy();
   });
 });
 
 describe("shapes", () => {
-  it("recalls real text within a visit and filler across visits", () => {
+  it.runIf(server.browser === "chromium").each([
+    ["in memory", () => {}],
+    ["in storage", () => forgetShapes({ persisted: false })],
+  ])(
+    "keeps no copy of the images it remembers %s alive",
+    async (where, store) => {
+      const remember = async () => {
+        const element = mount(
+          `<img src="${PIXEL}" width="20" height="20">`.repeat(10),
+        );
+        await Promise.all(
+          [...element.querySelectorAll("img")].map((image) => image.decode()),
+        );
+        rememberShape("gallery", element);
+        store();
+        element.remove();
+      };
+
+      await remember();
+      expect(recallStored("gallery") !== null).toBe(where === "in storage");
+      const before = await commands.liveNodes();
+      for (let i = 0; i < 20; i++) await remember();
+
+      expect((await commands.liveNodes()) - before).toBeLessThan(200);
+    },
+  );
+
+  it("measures no text of a shape too long to keep across visits", () => {
+    const measure = vi.spyOn(CanvasRenderingContext2D.prototype, "measureText");
     rememberShape("profile", mount(`<p>Ada Lovelace</p>`));
-    expect(recallShape("profile")).toContain("Ada Lovelace");
+    expect(measure).not.toHaveBeenCalled();
+    storeShapes();
+    expect(measure).toHaveBeenCalled();
+    measure.mockClear();
+
+    rememberShape("feed", mount(`<p>Ada Lovelace</p>`.repeat(4000)));
+    storeShapes();
+    expect(measure).not.toHaveBeenCalled();
+    expect(recallShape("feed")).toContain("<p>X");
+    expect(recallStored("feed")).toBeNull();
+    measure.mockRestore();
+  });
+
+  it("stores what's short once its drawings and breaks are dropped", () => {
+    const icon = `<svg width="9" height="9">${"<path d='M0 0h9'/>".repeat(4000)}</svg>`;
+    rememberShape("chart", mount(`${icon}<p>${"Ada<br>".repeat(80)}</p>`));
+    storeShapes();
+    expect(recallStored("chart")).not.toBeNull();
+  });
+
+  it("stores long text in few elements, breaks and all", () => {
+    rememberShape("post", mount(`<p>${"Ada Lovelace<br>".repeat(80)}</p>`));
+    storeShapes();
+    expect(recallStored("post")).not.toBeNull();
+  });
+
+  it("recalls a mask of the text within a visit and only a width across visits", () => {
+    rememberShape("profile", mount(`<p>Ada Lovelace</p>`));
+    expect(recallShape("profile")).toMatch(/^<p>X[chstu]{2} X[chstu]{7}<\/p>$/);
 
     forgetShapes({ persisted: false });
-    expect(recallShape("profile")).toContain("Xxx Xxxxxxxx");
-    expect(recallShape("profile")).not.toContain("Ada");
+    expect(recallShape("profile")).toBeNull();
+    expect(recallStored("profile")).toMatch(/^<p>\d+(\.5)?<\/p>$/);
   });
 
   it("keeps an image's proportions, so a shape restored narrower scales it down", async () => {
@@ -85,6 +158,7 @@ describe("shapes", () => {
     rememberShape("profile", mount(`<p>Ada</p>`));
     forgetShapes();
     expect(recallShape("profile")).toBeNull();
+    expect(recallStored("profile")).toBeNull();
   });
 
   it("keeps the 50 most recent", () => {
@@ -92,7 +166,7 @@ describe("shapes", () => {
     for (let i = 0; i < 55; i++) rememberShape(`shape-${i}`, element);
     forgetShapes({ persisted: false });
 
-    expect(recallShape("shape-0")).toBeNull();
-    expect(recallShape("shape-54")).not.toBeNull();
+    expect(recallStored("shape-0")).toBeNull();
+    expect(recallStored("shape-54")).not.toBeNull();
   });
 });

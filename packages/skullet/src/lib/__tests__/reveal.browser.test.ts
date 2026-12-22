@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FADE_DURATION } from "../constants";
 import { bonesIn, settle as settled } from "@skullet/test-cases";
-import { fadeIn, forgetShapes, Reveal } from "..";
+import { fadeIn, forgetShapes, lightsOf, Reveal } from "..";
+import { server } from "vitest/browser";
 
 const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 const settle = () => settled(FADE_DURATION + 50);
@@ -29,12 +30,13 @@ afterEach(() => {
 });
 
 describe("Reveal", () => {
-  it("draws a generic skeleton when it has nothing to go on, and says so", () => {
+  it("draws a generic skeleton when it has nothing to go on, and says so", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const root = stage();
     const reveal = new Reveal(root, { id: "unknown" });
 
     reveal.load();
+    await Promise.resolve();
     expect(bones(root)).toHaveLength(3);
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("Nothing to draw a skeleton from"),
@@ -74,6 +76,7 @@ describe("Reveal", () => {
     const text = `<span style="white-space: normal">Lochie Axon</span>`;
     const skeleton = reveal.load(html(text));
     const width = skeleton.getBoundingClientRect().width;
+    await Promise.resolve();
     const before = bones(holder).map((bone) => bone.getAttribute("style"));
 
     reveal.show(html(text));
@@ -128,6 +131,7 @@ describe("Reveal", () => {
       reveal.load();
       await new Promise((resolve) => setTimeout(resolve, after));
       reveal.show(html(`<p>Hello there</p>`));
+      await Promise.resolve();
 
       // Content panes stacked: how much content shows, frame by frame
       const shown = () =>
@@ -149,7 +153,7 @@ describe("Reveal", () => {
     },
   );
 
-  it("arrives once, however many times it's brought in", () => {
+  it("arrives once, however many times it's brought in", async () => {
     const root = stage();
     root.append(document.createElement("div"), document.createElement("div"));
     const pane = root.lastElementChild as HTMLElement;
@@ -157,6 +161,7 @@ describe("Reveal", () => {
 
     const first = fadeIn(pane, "together");
     expect(fadeIn(pane, "sequence")).toBe(first);
+    await Promise.resolve();
     expect(pane.getAnimations()).toHaveLength(1);
   });
 
@@ -170,6 +175,7 @@ describe("Reveal", () => {
     reveal.load(html(rows));
     await new Promise((resolve) => setTimeout(resolve, 400));
     const content = reveal.show(html(rows));
+    await Promise.resolve();
 
     const mask = () => content.style.getPropertyValue("mask-image");
     expect(mask()).toMatch(/^linear-gradient/);
@@ -225,6 +231,11 @@ describe("Reveal", () => {
       await frame();
       expect(content.style.getPropertyValue("mask-image")).toBe("");
       expect(skeleton.style.getPropertyValue("mask-image")).toBe("");
+      // Still filtered, WebKit leaves the content undrawn while the skeleton fades out
+      expect(content.style.filter).toBe("");
+      expect(
+        document.querySelectorAll("filter[id^=skullet-gloss]"),
+      ).toHaveLength(0);
 
       await new Promise((resolve) => setTimeout(resolve, FADE_DURATION + 100));
       expect(getComputedStyle(content).opacity).toBe("1");
@@ -241,13 +252,41 @@ describe("Reveal", () => {
       reveal.destroy();
     });
 
-    it("leaves out the gloss under reduced transparency", async () => {
+    const matching = (...parts: string[]) =>
       vi.stubGlobal("matchMedia", (query: string) => ({
-        matches: query.includes("transparency"),
+        matches: parts.some((part) => query.includes(part)),
       }));
+
+    it("has its gloss on a desktop, but never in Safari", async () => {
+      matching("pointer: fine");
+      const { reveal, content } = await sweep();
+      const safari = server.browser === "webkit";
+      expect(content.style.getPropertyValue("mask-image")).not.toBe("");
+      expect(content.style.filter).toEqual(
+        safari ? "" : expect.stringContaining("skullet-gloss"),
+      );
+      reveal.destroy();
+    });
+
+    it.each([
+      ["on a touch screen", []],
+      ["under reduced transparency", ["pointer: fine", "transparency"]],
+    ])("leaves out the gloss %s", async (_, parts) => {
+      matching(...parts);
       const { reveal, content } = await sweep();
       expect(content.style.getPropertyValue("mask-image")).not.toBe("");
       expect(content.style.filter).toBe("");
+      reveal.destroy();
+    });
+
+    it("sweeps nothing that's hidden", async () => {
+      const root = stage(400);
+      root.style.display = "none";
+      const reveal = new Reveal(root, { reveal: "sweep" });
+      reveal.load(html(rows(6)));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const content = reveal.show(html(rows(6)));
+      expect(content.style.getPropertyValue("mask-image")).toBe("");
       reveal.destroy();
     });
   });
@@ -292,9 +331,10 @@ describe("Reveal", () => {
     await new Promise((resolve) => setTimeout(resolve, 120));
     const second = new Reveal(root.appendChild(document.createElement("div")));
     second.load(html(`<p>Second</p>`));
+    await Promise.resolve();
 
-    const animations = bones(root).map(
-      (bone) => (bone as HTMLElement).getAnimations()[0]!,
+    const animations = [...root.querySelectorAll("[skullet-layer]")].map(
+      (layer) => lightsOf(layer)[0]!.firstElementChild!.getAnimations()[0]!,
     );
     expect(animations).toHaveLength(2);
     expect(animations.map((a) => a.startTime)).toEqual([0, 0]);
@@ -350,13 +390,15 @@ describe("Reveal", () => {
     },
   );
 
-  it("holds still under reduced motion", () => {
+  it("holds still under reduced motion", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     const root = stage();
     const reveal = new Reveal(root);
     reveal.load(html(`<p>Still</p>`));
+    await Promise.resolve();
 
-    expect((bones(root)[0] as HTMLElement).getAnimations()).toHaveLength(0);
+    expect(bones(root)[0]!.getAnimations()).toHaveLength(0);
+    expect(lightsOf(root.querySelector("[skullet-layer]")!)).toHaveLength(0);
     reveal.destroy();
   });
 });
@@ -380,6 +422,39 @@ describe("Reveal onReveal", () => {
 });
 
 describe("a sequenced reveal", () => {
+  it("reads nothing of its skeleton once the light or a bone has started to go", async () => {
+    const root = stage();
+    const reveal = new Reveal(root, { reveal: "sequence" });
+    reveal.load(html("<p>One</p><p>Two</p><p>Three</p>"));
+    await frame();
+    const layer = root.querySelector("[skullet-layer]")!;
+    const leaving = new Set<unknown>([...bones(root), ...lightsOf(layer)]);
+
+    const order: string[] = [];
+    const { getBoundingClientRect, animate } = Element.prototype;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        if (leaving.has(this)) order.push("read");
+        return getBoundingClientRect.call(this);
+      },
+    );
+    vi.spyOn(Element.prototype, "animate").mockImplementation(function (
+      this: Element,
+      ...args
+    ) {
+      if (leaving.has(this)) order.push("start");
+      return animate.apply(this, args);
+    });
+    reveal.show(html("<p>One</p><p>Two</p><p>Three</p>"));
+    await Promise.resolve();
+
+    expect(order).toEqual([
+      ...Array(3).fill("read"),
+      ...Array(4).fill("start"),
+    ]);
+    reveal.destroy();
+  });
+
   it("fades out a skeleton the content drew itself, rather than dropping it", async () => {
     const root = stage();
     const reveal = new Reveal(root, { reveal: "sequence" });

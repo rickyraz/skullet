@@ -1,5 +1,5 @@
 <script lang="ts" generics="T">
-  import { getContext, onMount, untrack, type Snippet } from 'svelte';
+  import { createRawSnippet, getContext, onMount, untrack, type Snippet } from 'svelte';
   import {
     addStyles,
     ATTR_LAYER,
@@ -16,6 +16,7 @@
     fadeOut,
     Ghost,
     inlineScriptTag,
+    keepChoices,
     Memory,
     prefersReducedMotion,
     removeStyles,
@@ -23,7 +24,9 @@
     type MemoryOptions,
     type PaneBox,
     type RevealMode,
+    shapeEra,
   } from '../lib';
+  import StandIn from './StandIn.svelte';
 
   type Props = {
     /** Shows the skeleton, even over `data`. With `data`, it also shows while there is none. */
@@ -64,6 +67,8 @@
 
   // The full script once a page where a provider keeps count — claimed when first rendered, the skeletons after it send a stub
   let tag: string | undefined;
+  // Not {@html}, which Trusted Types refuses: Svelte parses a snippet's HTML under its own policy
+  const script = createRawSnippet(() => ({ render: scriptTag }));
   function scriptTag() {
     if (tag === undefined) {
       const stub = !!config.boot?.sent;
@@ -101,9 +106,9 @@
   const remember = $derived(props.remember ?? config.remember);
 
   // The last data shown, so a reload's skeleton has its exact shape — of the same `id` only
-  let last: { id?: string; data: T } | null = null;
+  let last: { id?: string; data: T; era: number } | null = null;
   $effect(() => {
-    if (data != null) last = { id: props.id, data };
+    if (data != null) last = { id: props.id, data, era: shapeEra() };
   });
 
   // A snippet fed data has nothing to render without it, so that's a skeleton too
@@ -112,13 +117,37 @@
       (driven && data == null && !error && !props.empty),
   );
   const real = $derived(
-    data ?? (last && last.id === props.id ? last.data : null),
+    data ??
+      (last && last.id === props.id && last.era === shapeEra()
+        ? last.data
+        : null),
   );
   const shown = $derived(real ?? props.sample);
 
   const key = $derived(
     loading ? 'skeleton' : error ? 'error' : props.empty ? 'empty' : 'content',
   );
+
+  // A new object each change: keyed by name, Svelte would resume a pane still leaving, popped out and faded
+  const showing = $derived({ key });
+
+  const view = $derived({
+    key,
+    data,
+    error,
+    shown,
+    id: props.id,
+    label: props.label,
+    exact: real != null,
+    remember,
+  });
+
+  // What one pane shows, as it last was once it's leaving: Svelte updates a pane's insides before it stops them
+  function held() {
+    const own = untrack(() => showing);
+    let last = untrack(() => view);
+    return () => (showing === own ? (last = view) : last);
+  }
 
   // The pane on screen, and the memory of its shape when it's content
   let current: HTMLElement | null = null;
@@ -135,6 +164,7 @@
     untrack(() => {
       fromKey = shownKey;
       shownKey = key;
+      if (key === 'skeleton') keepChoices();
       if (!current?.isConnected) return;
       remembered?.save();
       boxes.set(current, boxOf(current));
@@ -150,11 +180,9 @@
   }
 
   onMount(() => {
-    addStyles();
+    addStyles(config.nonce);
     return removeStyles;
   });
-
-  const pane = { [ATTR_PANE]: '' };
 
   // The fades are the core's; Svelte only needs to know how long to keep the node
   const duration = () => (prefersReducedMotion() ? 0 : exitDuration(config.reveal));
@@ -173,11 +201,14 @@
   }
 
   function ghost(node: HTMLElement, options: GhostOptions) {
-    let controller = new Ghost(node, options);
+    let controller = new Ghost(node, { ...options, nonce: config.nonce, settle: true });
     return {
       update(next: GhostOptions) {
+        const names = Object.keys(next) as (keyof GhostOptions)[];
+        if (names.every((name) => next[name] === options[name])) return;
+        options = next;
         controller.destroy();
-        controller = new Ghost(node, next);
+        controller = new Ghost(node, { ...next, nonce: config.nonce, settle: true });
       },
       destroy: () => controller.destroy(),
     };
@@ -187,6 +218,7 @@
     const controller = new Memory(node, options);
     remembered = controller;
     return {
+      update: (next: MemoryOptions) => controller.update(next),
       destroy: () => {
         controller.destroy();
         if (remembered === controller) remembered = null;
@@ -209,58 +241,59 @@
   class={props.class}
   style={props.style}
 >
-  {#if loading}
-    <div {...pane} use:track in:enter out:exit>
-      {#if props.skeleton}
-        <div {...{ [ATTR_OWN]: '' }} aria-hidden="true">{@render props.skeleton()}</div>
-      {:else}
-        {#if props.label}
-          <span {...{ [ATTR_STATUS]: '' }}>{props.label}</span>
+  {#key showing}
+    {@const pane = held()}
+    <div {...{ [ATTR_PANE]: '' }} use:track in:enter out:exit>
+      {#if pane().key === 'skeleton'}
+        {#if pane().label}
+          <span {...{ [ATTR_STATUS]: '' }}>{pane().label}</span>
         {/if}
-        <!-- Snapshot and bones are Ghost's to fill, never Svelte's -->
+        {#if props.skeleton}
+          <div {...{ [ATTR_OWN]: '' }} aria-hidden="true" inert>{@render props.skeleton()}</div>
+        {:else}
+          <!-- Snapshot and bones are Ghost's to fill, never Svelte's -->
+          <div
+            {...{ [ATTR_LOADING]: '' }}
+            aria-hidden="true"
+            inert
+            use:ghost={{
+              id: pane().id,
+              exact: pane().exact,
+              refetch: pane().data != null,
+              remember: pane().remember,
+            }}
+          >
+            {#if driven && pane().shown == null}
+              <StandIn children={props.children} id={pane().id} remember={pane().remember} />
+            {:else}
+              <div {...{ [ATTR_GHOST]: '' }}>{@render render(pane().shown)}</div>
+            {/if}
+            <div {...{ [ATTR_SNAPSHOT]: '' }}></div>
+            <div {...{ [ATTR_LAYER]: '' }}></div>
+          </div>
+          {@render script()}
+        {/if}
+      {:else if pane().key === 'error'}
+        {@render props.errorMessage?.(pane().error)}
+      {:else if pane().key === 'empty'}
+        {#if props.emptyMessage}
+          {@render props.emptyMessage()}
+        {:else}
+          {@render render(pane().data)}
+        {/if}
+      {:else}
         <div
-          {...{ [ATTR_LOADING]: '' }}
-          aria-hidden="true"
-          inert
-          use:ghost={{
-            id: props.id,
-            exact: real != null,
-            refetch: data != null,
-            remember,
+          use:memory={{
+            id: pane().id,
+            data: pane().data,
+            rendered: driven,
+            sample: props.sample !== undefined,
+            remember: pane().remember,
           }}
         >
-          <div {...{ [ATTR_GHOST]: '' }}>{@render render(shown)}</div>
-          <div {...{ [ATTR_SNAPSHOT]: '' }}></div>
-          <div {...{ [ATTR_LAYER]: '' }}></div>
+          {@render render(pane().data)}
         </div>
-        {@html scriptTag()}
       {/if}
     </div>
-  {:else if error}
-    <div {...pane} use:track in:enter out:exit>
-      {@render props.errorMessage?.(error)}
-    </div>
-  {:else if props.empty}
-    <div {...pane} use:track in:enter out:exit>
-      {#if props.emptyMessage}
-        {@render props.emptyMessage()}
-      {:else}
-        {@render render(data)}
-      {/if}
-    </div>
-  {:else}
-    <div {...pane} use:track in:enter out:exit>
-      <div
-        use:memory={{
-          id: props.id,
-          data,
-          rendered: driven,
-          sample: props.sample !== undefined,
-          remember,
-        }}
-      >
-        {@render render(data)}
-      </div>
-    </div>
-  {/if}
+  {/key}
 </div>

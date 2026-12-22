@@ -19,6 +19,18 @@
         "import": "./dist/index.d.mts",
         "require": "./dist/index.d.ts"
       },
+      "worker": {
+        "import": "./dist/index.mjs",
+        "require": "./dist/index.js"
+      },
+      "edge-light": {
+        "import": "./dist/index.mjs",
+        "require": "./dist/index.js"
+      },
+      "browser": {
+        "import": "./dist/index.browser.mjs",
+        "require": "./dist/index.browser.js"
+      },
       "import": "./dist/index.mjs",
       "require": "./dist/index.js"
     },
@@ -26,6 +38,18 @@
       "types": {
         "import": "./dist/internal.d.mts",
         "require": "./dist/internal.d.ts"
+      },
+      "worker": {
+        "import": "./dist/index.mjs",
+        "require": "./dist/index.js"
+      },
+      "edge-light": {
+        "import": "./dist/index.mjs",
+        "require": "./dist/index.js"
+      },
+      "browser": {
+        "import": "./dist/index.browser.mjs",
+        "require": "./dist/index.browser.js"
       },
       "import": "./dist/index.mjs",
       "require": "./dist/index.js"
@@ -73,6 +97,20 @@
     },
     "./styles.css": "./dist/styles.css"
   },
+  "imports": {
+    "#svelte-server": {
+      "worker": "svelte/server",
+      "edge-light": "svelte/server",
+      "browser": "./server.browser.mjs",
+      "default": "svelte/server"
+    },
+    "#vue-server": {
+      "worker": "vue/server-renderer",
+      "edge-light": "vue/server-renderer",
+      "browser": "./server.browser.mjs",
+      "default": "vue/server-renderer"
+    }
+  },
   "publishConfig": {
     "access": "public"
   },
@@ -104,6 +142,7 @@
   ],
   "files": [
     "dist",
+    "server.browser.mjs",
     "!**/.DS_Store"
   ],
   "peerDependencies": {

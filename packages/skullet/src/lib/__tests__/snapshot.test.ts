@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
-import { autoKey, fill, restore, serialize } from "../snapshot";
+import { autoKey, fill, restore } from "../snapshot";
+import { serialize } from "../visit";
 import { sampleFrom } from "../dev";
 
 const mount = (html: string) => {
@@ -19,24 +20,17 @@ describe("serialize", () => {
       mount(
         `<img src="/a.png" srcset="/b.png 2x" onerror="alert(1)"><a href="javascript:alert(1)">x</a><script>alert(1)</script><iframe src="/x"></iframe>`,
       ),
-      false,
     );
 
     expect(html).not.toMatch(/script|onerror|javascript:|src=|srcset|iframe/);
   });
 
-  it("replaces text with filler when asked", () => {
-    const html = serialize(mount(`<p>Ada Lovelace, 1815</p>`), true);
-    expect(html).toContain("Xxx Xxxxxxxx, 0000");
-    expect(html).not.toContain("Ada");
-  });
-
-  it("keeps real text otherwise", () => {
-    expect(serialize(mount(`<p>Ada</p>`), false)).toContain("Ada");
+  it("masks the text", () => {
+    expect(serialize(mount(`<p>Ada</p>`))).toBe("<p>Xhs</p>");
   });
 
   it("drops form values", () => {
-    const html = serialize(mount(`<input value="secret">`), false);
+    const html = serialize(mount(`<input value="secret">`));
     expect(html).not.toContain("secret");
   });
 });
@@ -51,6 +45,14 @@ describe("restore", () => {
 
     expect(holder.innerHTML).toBe(`<img alt="">`);
   });
+});
+
+it("gives every inline style back as it was written", () => {
+  const html = `<p style="width:10px">c</p><p style="width: 10px;">c</p>`;
+  const holder = document.createElement("div");
+  holder.append(restore(serialize(mount(html))));
+  expect(holder.innerHTML).toBe(html);
+  expect(holder.querySelector("p")!.style.width).toBe("10px");
 });
 
 describe("autoKey", () => {

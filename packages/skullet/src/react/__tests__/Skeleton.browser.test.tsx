@@ -82,6 +82,7 @@ describe("Skeleton", () => {
     render(custom(false));
     // Both panes exist the moment the content lands: the skeleton leaves over the fade
     expect(panes()).toHaveLength(2);
+    await Promise.resolve();
     const content = [...panes()].find(
       (pane) => pane.textContent === "Hello there",
     )!;
@@ -111,13 +112,14 @@ describe("Skeleton", () => {
     expect(error).not.toHaveBeenCalled();
   });
 
-  it("measures its children into bones while loading", () => {
+  it("measures its children into bones while loading", async () => {
     render(
       <Skeleton loading>
         <Card user={ADA} />
       </Skeleton>,
     );
 
+    await Promise.resolve(); // Measured a microtask on
     expect(container.querySelector("[skullet-loading]")).not.toBeNull();
     expect(bones().length).toBeGreaterThanOrEqual(3); // name, then the bio's lines
   });
@@ -199,6 +201,7 @@ describe("Skeleton", () => {
     await skeletonShown();
     fades.length = 0;
     render(ui(ADA));
+    await Promise.resolve();
     expect(arrivingDurations()).toEqual([FADE_DURATION]);
 
     await settle();
@@ -206,8 +209,32 @@ describe("Skeleton", () => {
     await skeletonShown();
     fades.length = 0;
     render(ui(ADA));
+    await Promise.resolve();
     expect(arrivingDurations()[0]).toBeLessThan(FADE_DURATION);
   });
+
+  it.each([false, true])(
+    "drops the last data once shapes are forgotten, rendered again since: %s",
+    async (again) => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const ada = { name: "Ada" };
+      const ui = (data: { name: string } | null) => (
+        <Skeleton id="profile" data={data}>
+          {(user) => <p>{user.name}</p>}
+        </Skeleton>
+      );
+
+      render(ui(ada));
+      await settle();
+      forgetShapes();
+      if (again) render(ui(ada));
+      render(ui(null));
+
+      expect(
+        container.querySelector("[skullet-ghost]")?.textContent,
+      ).not.toContain("Ada");
+    },
+  );
 
   it("draws from the last data only for the same id", () => {
     const ui = (id: string, user: User | null) => (
@@ -236,6 +263,7 @@ describe("Skeleton", () => {
 
     render(ui(ADA));
     const shown = reveal().offsetHeight;
+    forgetShapes({ persisted: false }); // Stored, as it would be once idle
     unmount();
     forgetShapes({ persisted: false }); // a fresh visit: only storage is left
 
@@ -246,17 +274,14 @@ describe("Skeleton", () => {
     expect(reveal().offsetHeight).toBe(shown);
   });
 
-  it("suggests a sample, shaped from the first data it sees", () => {
+  it("suggests a sample, shaped from the first data it sees", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     render(
       <Skeleton id="suggest" data={null as User | null}>
         {(user) => <Card user={user} />}
       </Skeleton>,
     );
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining("Nothing to draw a skeleton from"),
-    );
-
+    await Promise.resolve(); // Measured a microtask on
     render(
       <Skeleton id="suggest" data={ADA}>
         {(user) => <Card user={user} />}
@@ -264,6 +289,18 @@ describe("Skeleton", () => {
     );
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining(`sample={{"name":"Xxx Xxxxxxxx"`),
+    );
+  });
+
+  it("warns when a function can't be drawn without data", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    render(
+      <Skeleton id="undrawable" data={null as { at: string } | null}>
+        {({ at }) => <time>{new Date(at).toISOString()}</time>}
+      </Skeleton>,
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("Nothing to draw a skeleton from"),
     );
   });
 
@@ -387,6 +424,30 @@ describe("Skeleton", () => {
       </Skeleton>,
     );
     expect(container.textContent).toBe("Failed");
+  });
+});
+
+describe("empty text", () => {
+  it("guesses its length by tag: a heading a line, a paragraph more", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    render(
+      <Skeleton loading>
+        <div>
+          <h3 style={{ margin: 0 }}></h3>
+          <p style={{ margin: 0 }}></p>
+        </div>
+      </Skeleton>,
+    );
+    await Promise.resolve();
+    const ghost = container.querySelector("[skullet-ghost]")!;
+    const lines = (element: Element) =>
+      bones().filter((bone) => {
+        const { top } = bone.getBoundingClientRect();
+        const own = element.getBoundingClientRect();
+        return top >= own.top - 1 && top < own.bottom;
+      }).length;
+    expect(lines(ghost.querySelector("h3")!)).toBe(1);
+    expect(lines(ghost.querySelector("p")!)).toBeGreaterThan(1);
   });
 });
 

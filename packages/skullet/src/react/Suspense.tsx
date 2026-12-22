@@ -2,14 +2,15 @@
 
 import React from "react";
 import {
-  ATTR_LOADING,
   ATTR_PANE,
   ATTR_REVEAL,
   boxOf,
+  copyOf,
   fadeIn,
   fadeOut,
-  Ghost,
+  keepChoices,
   Memory,
+  redraw,
 } from "../lib";
 import { useRemember, useReveal } from "./config";
 import { Loading, Styles, useIsomorphicLayoutEffect, useStyles } from "./parts";
@@ -46,7 +47,7 @@ const Fallback = ({
 
       // A copy stays to fade out over the content, placed only once React has really removed the fallback: StrictMode rehearses this
       const box = boxOf(pane);
-      const copy = pane.cloneNode(true) as HTMLElement;
+      const copy = copyOf(pane);
       queueMicrotask(() => {
         if (pane.isConnected) return;
         Object.assign(copy.style, {
@@ -55,12 +56,10 @@ const Fallback = ({
           left: `${box.left}px`,
           width: `${box.width}px`,
         });
+        keepChoices();
         reveal.prepend(copy);
 
-        // A clone leaves its bones' shadow root behind; draw them again
-        const loading = copy.querySelector<HTMLElement>(`[${ATTR_LOADING}]`);
-        if (loading)
-          new Ghost(loading, { id, exact: true, remember }).destroy();
+        redraw(copy, { id, remember });
         fadeOut(copy, box).then(() => copy.remove());
       });
     };
@@ -96,16 +95,22 @@ const Content = ({
   onReveal?: () => void;
 }) => {
   const ref = React.useRef<HTMLDivElement>(null);
+  const memory = React.useRef<Memory | null>(null);
   const mode = useReveal();
 
   useIsomorphicLayoutEffect(() => {
     if (!ref.current) return;
     const arrival = fadeIn(ref.current, mode, { initial: !waited.current });
     if (waited.current && onReveal) arrival.then(onReveal);
-    const memory = new Memory(ref.current, { id, remember });
-    return () => memory.destroy();
+    const current = new Memory(ref.current, { id, remember });
+    memory.current = current;
+    return () => current.destroy();
     // Mount only — React keeps resolved content mounted, hiding it if it suspends again
   }, []);
+
+  useIsomorphicLayoutEffect(() => {
+    memory.current?.update({ id, remember });
+  }, [id, remember]);
 
   return (
     <div ref={ref} {...{ [ATTR_PANE]: "" }}>

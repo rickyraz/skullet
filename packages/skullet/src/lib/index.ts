@@ -1,4 +1,6 @@
 export {
+  ATTR_DUMMY,
+  ATTR_STANDIN,
   ATTR_BAR,
   ATTR_BLOCK,
   ATTR_RECT,
@@ -17,8 +19,15 @@ export {
   DURATIONS,
   FADE_DURATION,
   IMAGE_TIMEOUT,
+  TEXT_TAGS,
 } from "./constants";
-export { addStyles, SKULLET_CSS, removeStyles } from "./styles";
+export {
+  addStyles,
+  hasStyles,
+  SKULLET_CSS,
+  stylesLeft,
+  removeStyles,
+} from "./styles";
 export {
   INLINE_SCRIPT,
   INLINE_STUB,
@@ -43,15 +52,18 @@ export type {
 export { debugging, setDebug } from "./debug";
 export { DEFAULT_TEXT, measureSkeleton } from "./measure";
 export type { SkeletonRect, TextBottom, TextTop } from "./measure";
-export { rectsOf, drawSkeleton, motionOf, shimmer } from "./shimmer";
-export { Ghost } from "./ghost";
+export { rectsOf, drawSkeleton, lightsOf, motionOf, shimmer } from "./shimmer";
+export { keepChoices } from "./fields";
+export { Ghost, redraw } from "./ghost";
 export type { GhostOptions } from "./ghost";
+export { copyOf } from "./snapshot";
 export { Memory } from "./memory";
 export type { MemoryOptions } from "./memory";
-export { forgetShapes } from "./shapes";
+export { forgetShapes, hasShape, recallStored, shapeEra } from "./shapes";
 export {
   createSkeletonBox,
   DEFAULT_SKELETON_BOX_OPTIONS,
+  restyle,
   skeletonBoxStyle,
 } from "./skeleton";
 export type { SkeletonBoxOptions } from "./skeleton";
@@ -77,5 +89,27 @@ export type {
 export { sweep } from "./sweep";
 export { exitDuration } from "./reveals";
 export { imageReady, pendingImages } from "./images";
+export { makeReader } from "./readonly";
 export { Reveal } from "./reveal";
 export type { RevealOptions } from "./reveal";
+export { dummyName, dummyText } from "./dummy";
+export {
+  boxFor,
+  cleanClass,
+  cleanDrawn,
+  cleanHTML,
+  cleanMarkup,
+  cleanText,
+  DROPPED,
+  giveUp,
+  isLoaded,
+  isMarked,
+  isStandIn,
+  makeBudget,
+  makeStandIn,
+  MARK,
+  nextText,
+  ROWS,
+  wordsFor,
+} from "./standin";
+export type { Markup, TextPlace } from "./standin";

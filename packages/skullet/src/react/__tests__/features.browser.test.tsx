@@ -3,9 +3,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { bonesIn } from "@skullet/test-cases";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SkulletProvider } from "../config";
-import { Skeleton } from "../Skeleton";
+import { Skeleton, SkeletonBox } from "../Skeleton";
 import { SkeletonSuspense } from "../Suspense";
-import { forgetShapes, setDebug } from "../../lib";
+import { forgetShapes, recallStored, setDebug } from "../../lib";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -80,8 +80,49 @@ describe("remember", () => {
     expect(stored()).toBeNull();
   });
 
+  it("clears what was stored before it was turned off", () => {
+    render(ui(true));
+    forgetShapes({ persisted: false });
+    expect(recallStored("profile")).not.toBeNull();
+
+    act(() => root!.render(null));
+    render(ui(false));
+    expect(recallStored("profile")).toBeNull();
+  });
+
+  it.each(["Skeleton", "SkeletonSuspense"])(
+    "stores nothing once %s turns it off, and follows its id",
+    async (kind) => {
+      const ui = (name: string, id: string, remember?: boolean) =>
+        kind === "Skeleton" ? (
+          <Skeleton id={id} data={{ name }} remember={remember}>
+            {(u) => <p>{u.name}</p>}
+          </Skeleton>
+        ) : (
+          <SkeletonSuspense id={id} remember={remember}>
+            <p>{name}</p>
+          </SkeletonSuspense>
+        );
+      render(ui("Ada", "profile"));
+      await until(() => expect(recallStored("profile")).not.toBeNull());
+      render(ui("Grace Hopper", "profile", false));
+      expect(recallStored("profile")).toBeNull();
+      await wait(900);
+      act(() => root!.render(null));
+      expect(recallStored("profile")).toBeNull();
+
+      render(ui("Ada", "first"));
+      await until(() => expect(recallStored("first")).not.toBeNull());
+      const first = recallStored("first");
+      render(ui("Grace Hopper, at some length", "second"));
+      await until(() => expect(recallStored("second")).not.toBeNull());
+      expect(recallStored("first")).toBe(first);
+    },
+  );
+
   it("lets a skeleton overrule its provider", () => {
     render(ui(false, true));
+    forgetShapes({ persisted: false });
     expect(stored()).not.toBeNull();
   });
 });
@@ -106,6 +147,85 @@ describe("accessibility", () => {
     render(ui(ADA));
     expect(reveal().hasAttribute("aria-busy")).toBe(false);
   });
+
+  it("keeps the keyboard out of a skeleton of your own, its motion and the clicks around it as they were", () => {
+    const opened = vi.fn();
+    render(
+      <section onClick={opened}>
+        <style>{`@keyframes blink { to { opacity: 0.5 } }`}</style>
+        <Skeleton
+          loading
+          skeleton={
+            <a href="#profile" style={{ display: "block" }}>
+              <b style={{ animation: "blink 1s infinite" }}>Drawn by hand</b>
+            </a>
+          }
+        >
+          <Card user={ADA} />
+        </Skeleton>
+        <button>Retry</button>
+      </section>,
+    );
+    const link = container.querySelector("a")!;
+    link.focus();
+    expect(document.activeElement).not.toBe(link);
+    const retry = container.querySelector("button")!;
+    retry.focus();
+    expect(document.activeElement).toBe(retry);
+
+    const [blink] = container.querySelector("b")!.getAnimations();
+    expect(blink!.playState).toBe("running");
+    const { left, top } = link.getBoundingClientRect();
+    const under = document.elementFromPoint(left + 5, top + 5) as HTMLElement;
+    expect(link.contains(under)).toBe(false);
+    under.click();
+    retry.click();
+    expect(opened).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads its label once beside a skeleton of your own, taking no space", async () => {
+    const ui = (user: User | null, label?: string) => (
+      <Skeleton
+        data={user}
+        label={label}
+        skeleton={<p style={{ margin: "8px 0" }}>Drawn by hand</p>}
+      >
+        {(u) => <Card user={u} />}
+      </Skeleton>
+    );
+    render(ui(null));
+    expect(container.querySelector("[skullet-status]")).toBeNull();
+    const { height } = reveal().getBoundingClientRect();
+
+    render(ui(null, "Loading profile"));
+    expect(reveal().getAttribute("aria-busy")).toBe("true");
+    const statuses = container.querySelectorAll("[skullet-status]");
+    expect(statuses).toHaveLength(1);
+    expect(statuses[0]!.textContent).toBe("Loading profile");
+    expect(statuses[0]!.closest("[aria-hidden]")).toBeNull();
+    expect(reveal().getBoundingClientRect().height).toBe(height);
+
+    render(ui(ADA, "Loading profile"));
+    expect(reveal().hasAttribute("aria-busy")).toBe(false);
+    await until(() =>
+      expect(container.querySelector("[skullet-status]")).toBeNull(),
+    );
+  });
+
+  it("draws no bone for the label of a skeleton inside another", async () => {
+    const ui = (label?: string) => (
+      <Skeleton loading>
+        <p>Outer</p>
+        <Skeleton loading label={label} skeleton={<p>Drawn by hand</p>}>
+          <p>Inner</p>
+        </Skeleton>
+      </Skeleton>
+    );
+    render(ui("Loading profile"));
+    expect(container.querySelectorAll("[skullet-status]")).toHaveLength(1);
+    await Promise.resolve(); // Measured a microtask on
+    expect(bonesIn(container)).toHaveLength(1);
+  });
 });
 
 describe("sequence", () => {
@@ -118,6 +238,7 @@ describe("sequence", () => {
       </SkulletProvider>
     );
     render(ui(null));
+    await Promise.resolve(); // Measured a microtask on
     const bones = bonesIn(container);
     render(ui(ADA));
     await wait(0);
@@ -151,7 +272,7 @@ describe("sequence", () => {
 });
 
 describe("theme", () => {
-  it("colours bones from the provider, through their shadow root", () => {
+  it("colours bones from the provider, through their shadow root", async () => {
     render(
       <SkulletProvider
         mode="dark"
@@ -166,6 +287,7 @@ describe("theme", () => {
       </SkulletProvider>,
     );
 
+    await Promise.resolve(); // Measured a microtask on
     const bone = bonesIn(container)[0]!;
     expect(getComputedStyle(bone).backgroundColor).toBe("rgb(10, 20, 30)");
   });
@@ -178,7 +300,7 @@ describe("color-scheme", () => {
   };
   const base = (bone: Element) => getComputedStyle(bone).backgroundColor;
 
-  it("follows the page's color-scheme as it switches, as a class-based theme sets it", () => {
+  it("follows the page's color-scheme as it switches, as a class-based theme sets it", async () => {
     render(
       <SkulletProvider theme={theme}>
         <Skeleton loading>
@@ -186,6 +308,7 @@ describe("color-scheme", () => {
         </Skeleton>
       </SkulletProvider>,
     );
+    await Promise.resolve(); // Measured a microtask on
     const bone = bonesIn(container)[0]!;
     document.documentElement.style.colorScheme = "light";
     expect(base(bone)).toBe("rgb(1, 2, 3)");
@@ -221,7 +344,7 @@ describe("color-scheme", () => {
     expect(warned()).toBe(true);
   });
 
-  it("follows a section's own color-scheme, dark in light and light in dark", () => {
+  it("follows a section's own color-scheme, dark in light and light in dark", async () => {
     document.documentElement.style.colorScheme = "light";
     render(
       <SkulletProvider theme={theme}>
@@ -237,6 +360,7 @@ describe("color-scheme", () => {
         </section>
       </SkulletProvider>,
     );
+    await Promise.resolve(); // Measured a microtask on
     const [outer, inner] = [...container.querySelectorAll("[skullet-loading]")];
     expect(base(bonesIn(outer!)[0]!)).toBe("rgb(10, 20, 30)");
     expect(base(bonesIn(inner!)[0]!)).toBe("rgb(1, 2, 3)");
@@ -295,6 +419,7 @@ describe("SkeletonSuspense", () => {
         </SkeletonSuspense>
       </SkulletProvider>,
     );
+    await Promise.resolve(); // Measured a microtask on
     expect(bonesIn(container).length).toBeGreaterThan(1);
     expect(reveal().getAttribute("aria-busy")).toBe("true");
     const height = reveal().offsetHeight;
@@ -312,6 +437,49 @@ describe("SkeletonSuspense", () => {
     await until(() =>
       expect(container.querySelectorAll("[skullet-exiting]")).toHaveLength(0),
     );
+  });
+
+  it("keeps a box lit in the copy that fades out, in step with where it was", async () => {
+    let resolve!: () => void;
+    let ready = false;
+    const promise = new Promise<void>((done) => {
+      resolve = () => {
+        ready = true;
+        done();
+      };
+    });
+    const Profile = () => {
+      if (!ready) throw promise;
+      return <Card user={ADA} />;
+    };
+    render(
+      <SkulletProvider reveal={{ order: "together", duration: 1000 }}>
+        <SkeletonSuspense
+          skeleton={
+            <div {...{ "skullet-own": "" }}>
+              <SkeletonBox width={80} height={20} />
+            </div>
+          }
+        >
+          <Profile />
+        </SkeletonSuspense>
+      </SkulletProvider>,
+    );
+    const light = (pane: string) =>
+      container
+        .querySelector(`${pane} [skullet-bar]`)
+        ?.shadowRoot?.querySelector<HTMLElement>("div > div");
+    await expect.poll(() => light("[skullet-pane]")).toBeTruthy();
+    const { left } = light("[skullet-pane]")!.style;
+
+    await act(async () => {
+      resolve();
+      await promise;
+    });
+    await expect.poll(() => light("[skullet-exiting]")).toBeTruthy();
+    const copy = light("[skullet-exiting]")!;
+    expect(copy.style.left).toBe(left);
+    expect(copy.getAnimations()[0]!.startTime).toBe(0);
   });
 
   it("works inside an app's own Suspense too", () => {

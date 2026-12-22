@@ -9,6 +9,7 @@ import { Demo } from "@/components/demo";
 import { DocsLayout } from "@/components/docs-layout";
 import { ArticleDemo } from "@/demos/article";
 import { GalleryDemo } from "@/demos/gallery";
+import { IconsDemo } from "@/demos/icons";
 import { ProfileDemo } from "@/demos/profile";
 
 import { Projects } from "./projects";
@@ -18,6 +19,7 @@ import { Frameworks } from "./frameworks";
 import { Section } from "@/components/section";
 import { ResizingDemo } from "@/demos/resizing";
 import { RevealModesDemo } from "@/demos/reveal-modes";
+import { SpacersDemo } from "@/demos/spacers";
 import { SuspenseDemo } from "@/demos/suspense";
 import Link from "next/link";
 
@@ -138,6 +140,11 @@ const API: [title: string, rows: Row[]][] = [
         "How much of each line of text is drawn; overrides the theme’s.",
       ],
       ["nonce", "string", "For a Content Security Policy."],
+      [
+        "styles",
+        "boolean",
+        "React 19: false where the page loads skullet/styles.css itself.",
+      ],
       ["debug", "boolean", "Outlines every reveal and whether it moved."],
     ],
   ],
@@ -168,6 +175,7 @@ const API: [title: string, rows: Row[]][] = [
         "Shows a skeleton of the content, or of the shape last shown.",
       ],
       ["show(content)", "Node | string", "Reveals the content."],
+      ["nonce", "string", "For a Content Security Policy."],
       ["destroy()", "", "Stops measuring and remembering."],
     ],
   ],
@@ -179,6 +187,7 @@ const API: [title: string, rows: Row[]][] = [
       ["loading", "attribute", "Starts with its children as a skeleton."],
       ["reveal", "attribute", "How content replaces its skeleton."],
       ["label", "attribute", "Read to screen readers while loading."],
+      ["nonce", "attribute", "For a Content Security Policy."],
       ["load(content?)", "Node | string", "Shows a skeleton."],
       ["show(content)", "Node | string", "Reveals the content."],
       ["reveal", "event", "Content has come in over a skeleton."],
@@ -189,12 +198,16 @@ const API: [title: string, rows: Row[]][] = [
     [
       ["forgetShapes()", "", "Clears every remembered shape, as on sign-out."],
       [
-        "createSkeletonBox(options)",
+        "createSkeletonBox(options, { nonce })",
         "HTMLSpanElement",
         "A SkeletonBox for vanilla JavaScript.",
       ],
       ["setDebug(on)", "", "Turns the debug overlay on for the whole page."],
-      ["applyTheme(theme, mode)", "", "Sets a theme for the whole page."],
+      [
+        "applyTheme(theme, mode, { nonce })",
+        "",
+        "Sets a theme for the whole page.",
+      ],
       [
         "themeVariables(theme, mode)",
         "Record<string, string>",
@@ -251,10 +264,23 @@ const TROUBLES: [string, React.ReactNode][] = [
     </>,
   ],
   [
-    "A Content Security Policy blocks the script",
+    "A Content Security Policy blocks something",
     <>
-      Pass your <code>nonce</code> to <code>SkulletProvider</code>; it goes on
-      the inline script and stylesheets.
+      Pass your <code>nonce</code> to <code>SkulletProvider</code>,{" "}
+      <code>Reveal</code> or <code>&lt;skullet-reveal&gt;</code>; it goes on the
+      inline script and every stylesheet skullet adds. No nonce covers a style
+      attribute in server HTML, so a <code>SkeletonBox</code> there has no
+      height until the page hydrates, unless you allow{" "}
+      <code>style-src-attr &apos;unsafe-inline&apos;</code>.
+    </>,
+  ],
+  [
+    "Trusted Types refuse a policy",
+    <>
+      Add <code>skullet</code> to your <code>trusted-types</code> directive,
+      beside your framework’s own (<code>vue</code>,{" "}
+      <code>svelte-trusted-html</code>). Without it skeletons still show, but no
+      shapes are remembered.
     </>,
   ],
 ];
@@ -309,7 +335,8 @@ const SPEC: [string, React.ReactNode][] = [
     <>
       A mask across the whole reveal, drawn each frame from progress 0 to 1. The
       outgoing skeleton gets its inverse unless you pass <code>out</code>, and{" "}
-      <code>effect</code> runs on the incoming pane.
+      <code>effect</code> runs on the incoming pane, and can return a function
+      that undoes it.
     </>,
   ],
   ["delay", <>In ms, before the whole reveal starts.</>],
@@ -361,10 +388,10 @@ export const Docs = ({ downloads }: { downloads?: number }) => (
     <header className={styles.header}>
       <h1>Skullet</h1>
       <p>
-        Skullet draws a skeleton of exactly what is about to load, for React,
-        Vue, Svelte and vanilla JavaScript. Your content is laid out unseen and
+        Skullet draws a skeleton of what is about to load, for React, Vue,
+        Svelte and vanilla JavaScript. Your content is laid out unseen and
         traced, a bar for each line of text and a block for each image or
-        control, so nothing moves when it arrives.
+        control, and the reveal eases any difference in size.
       </p>
     </header>
 
@@ -406,8 +433,9 @@ export const Docs = ({ downloads }: { downloads?: number }) => (
     <Section id="plain" title="Plain children">
       <p>
         Toggle <code>loading</code> yourself and the children are measured as
-        they are. Empty text gets a typical line until a reveal remembers the
-        real shape.
+        they are. Empty text gets a length that suits its tag, a couple of words
+        for a heading or a couple of sentences for a paragraph, and varies from
+        one item of a list to the next, until a reveal remembers the real shape.
       </p>
       <CodeBlock
         code={`<Skeleton loading={!user}>
@@ -415,6 +443,40 @@ export const Docs = ({ downloads }: { downloads?: number }) => (
   <p>{user?.bio}</p>
 </Skeleton>`}
       />
+      <p>
+        Content fed its data works without a <code>sample</code> too: a
+        function, a Vue slot or a Svelte snippet. Its markup is drawn with
+        made-up data, at the same lengths and with three rows to a list:
+      </p>
+      <CodeBlock
+        code={`<Skeleton data={user}>
+  {(user) => (
+    <>
+      <h2>{user.name}</h2>
+      <p>{user.bio}</p>
+    </>
+  )}
+</Skeleton>`}
+      />
+      <p>
+        Your own components, like <code>{"<Profile user={user} />"}</code>, are
+        given that data too, but their effects and mount hooks never run. What
+        runs as a component is made still does, like Vue’s{" "}
+        <code>watchEffect</code> or Svelte’s <code>$effect.pre</code>. It falls
+        back to three grey lines if a component throws or waits, or formats a
+        date with <code>Intl</code>, <code>toISOString</code> or most date
+        libraries, or, in React, if the data goes to a class, a context provider
+        or a lazy component. Pass a <code>sample</code> for those. Vue content
+        that uses the app’s router or stores needs a <code>sample</code> to draw
+        its layout, too, and Svelte content that writes to its context.
+        Elsewhere, don’t write to a store while a component renders or is made:
+        it could keep a blank value from the made-up data. Code that runs
+        straight away in a component runs with made-up data, so one that fetches
+        there wants a <code>sample</code>, as does a Svelte one that calls a
+        callback there: the page’s own would hear it. Images, frames and videos
+        in it load nothing, so size them with CSS, or with <code>width</code>{" "}
+        and <code>height</code>.
+      </p>
     </Section>
 
     <Section id="custom" title="Your own skeleton">
@@ -455,6 +517,11 @@ Avatar.Skeleton = () => <SkeletonBox width={40} height={40} radius="50%" />;`}
 <span skullet-ignore="">New</span>`}
       />
       <p>
+        An ignored element keeps its size while loading, and an empty one stays
+        on screen, so the lines between these rows stay thin.
+      </p>
+      <SpacersDemo />
+      <p>
         An image with no size is flat until it loads, so its skeleton has no
         room for it. Give images a <code>width</code> and <code>height</code>,
         or an <code>aspect-ratio</code>.
@@ -463,10 +530,18 @@ Avatar.Skeleton = () => <SkeletonBox width={40} height={40} radius="50%" />;`}
 
     <Section id="memory" title="Memory">
       <p>
-        A reveal remembers the shape it showed, so its next skeleton is exact.
-        Within a visit it keeps the real content; across visits, only the
-        layout, in <code>localStorage</code>. Pass an <code>id</code> to key it,
-        or Skullet keys it by the page and the markup.
+        A reveal remembers the shape it showed for its next skeleton. Within a
+        visit it stays in memory with its text masked, and wraps within a line
+        or so of the real text. Across visits <code>localStorage</code> holds
+        the layout: each text is a rough width and a count of its typed line
+        breaks (rough above three), drawn back as generic words. The structure,
+        inline sizes, and the classes and attributes your CSS selects by are
+        kept as written, so a status in a class name can be read there. It’s
+        stored once the page is idle, so content that leaves before then isn’t
+        kept for the next visit. Pass an <code>id</code> to key it, or Skullet
+        keys it by the page and the markup. The key is stored hashed, so it
+        can’t be read at a glance, but a guess can be checked: where an address
+        or <code>id</code> is sensitive, set <code>remember={"{false}"}</code>.
       </p>
       <CodeBlock
         code={`<Skeleton id="inbox" data={messages}>
@@ -477,9 +552,10 @@ Avatar.Skeleton = () => <SkeletonBox width={40} height={40} radius="50%" />;`}
         <p>
           Shapes stay in <code>localStorage</code> after sign-out, so the next
           person on the device would see the outline of the last one’s inbox.
-          Call <code>forgetShapes()</code> on sign-out to clear them. To
-          remember nothing, set <code>remember={"{false}"}</code> on the
-          provider or a skeleton.
+          Call <code>forgetShapes()</code> on sign-out, once your data is
+          cleared, to forget them here and in every other open tab. To remember
+          nothing, set <code>remember={"{false}"}</code> on the provider or a
+          skeleton.
         </p>
       </Callout>
     </Section>
@@ -512,12 +588,55 @@ Avatar.Skeleton = () => <SkeletonBox width={40} height={40} radius="50%" />;`}
       </Demo>
     </Section>
 
+    <Section id="icons" title="Icons">
+      <p>
+        An <code>&lt;svg&gt;</code> loads as its own shape, with its inner
+        details cut out: a calendar keeps its lines, and a skull its eyes. It
+        shimmers with everything around it. To draw one as a plain box, add{" "}
+        <code>skullet-block</code>.
+      </p>
+      <Demo hint="Click to reload">
+        <IconsDemo />
+      </Demo>
+      <p>
+        Inline SVGs only. One that draws with <code>&lt;use&gt;</code>, an{" "}
+        <code>&lt;img&gt;</code> and an icon drawn by CSS load as a box the
+        icon’s size.
+      </p>
+    </Section>
+
     <Section id="resizing" title="Changing size">
       <p>
         A skeleton drawn from old data might not match the new data’s shape. The
         reveal eases to the new height rather than snapping.
       </p>
       <ResizingDemo />
+    </Section>
+
+    <Section id="filling" title="Filling a panel">
+      <p>
+        To fill a panel’s height and scroll inside it, make the skeleton a size
+        container and give your content that height in <code>cqh</code>. It
+        holds through loading, the reveal and a reload.
+      </p>
+      <CodeBlock
+        code={`<div style={{ display: "flex", flexDirection: "column", height: 400 }}>
+  <Skeleton
+    data={messages}
+    style={{ flex: 1, minHeight: 0, containerType: "size" }}
+  >
+    {(messages) => (
+      <div style={{ height: "100cqh", overflow: "auto" }}>
+        <Inbox messages={messages} />
+      </div>
+    )}
+  </Skeleton>
+</div>`}
+      />
+      <p>
+        The panel needs a height of its own, or one from its parent. A size
+        container takes none from its content, so without one it collapses.
+      </p>
     </Section>
 
     <Section id="own-reveal" title="Your own reveal">
@@ -635,7 +754,7 @@ const wipeDown: RevealSpec = {
           React Server Components
         </a>{" "}
         setup. The skeleton is in the streamed HTML, measured before first
-        paint, so it holds the content’s exact space until the content arrives.
+        paint, so it holds the content’s space until the content arrives.
       </p>
       <CodeBlock
         code={`import { SkeletonSuspense } from "skullet/react";
@@ -990,19 +1109,21 @@ await screen.findByRole("heading", { name: "Ada Lovelace" });`}
               </code>
             )}
           </h3>
-          <table className={styles.table}>
-            <tbody>
-              {rows.map(([name, type, description]) => (
-                <tr key={`row-${name}-${type}-${description}`}>
-                  <td>
-                    <code>{name}</code>
-                  </td>
-                  <td>{type && <code>{type}</code>}</td>
-                  <td>{description}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className={styles.scroll}>
+            <table className={styles.table}>
+              <tbody>
+                {rows.map(([name, type, description]) => (
+                  <tr key={`row-${name}-${type}-${description}`}>
+                    <td>
+                      <code>{name}</code>
+                    </td>
+                    <td>{type && <code>{type}</code>}</td>
+                    <td>{description}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       ))}
       <p>
@@ -1036,6 +1157,10 @@ await screen.findByRole("heading", { name: "Ada Lovelace" });`}
           painted boxes such as buttons and chips are measured whole.
         </li>
         <li>
+          <strong>Icons as themselves.</strong> Most inline SVGs are drawn in
+          their own shape, not as a box around them.
+        </li>
+        <li>
           <strong>Heights from the font.</strong> A line box is taller than its
           letters, so each bar is trimmed to the font’s own metrics, read once
           per font with canvas <code>measureText</code>: ascender to descender
@@ -1043,9 +1168,9 @@ await screen.findByRole("heading", { name: "Ada Lovelace" });`}
         </li>
         <li>
           <strong>Drawn on top.</strong> The bars are absolutely positioned over
-          the unseen content, in a shadow root the page’s CSS can’t reach. Every
-          bar shares one shimmer, timed by the document clock and its place on
-          the page.
+          the unseen content, in a shadow root the page’s CSS can’t reach. A
+          light passes over the bars, moved by the browser’s compositor so they
+          never repaint, and timed so separate skeletons stay in step.
         </li>
         <li>
           <strong>Kept current.</strong> A <code>ResizeObserver</code>, a{" "}
@@ -1060,7 +1185,9 @@ await screen.findByRole("heading", { name: "Ada Lovelace" });`}
         remembered from an earlier visit, then your{" "}
         <span style={{ whiteSpace: "nowrap" }}>
           <code>sample</code>.
-        </span>
+        </span>{" "}
+        A shape kept between visits holds the layout and rough text widths,
+        never your text, links or labels, except any your CSS selects by.
       </p>
     </Section>
 

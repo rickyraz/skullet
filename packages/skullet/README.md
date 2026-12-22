@@ -4,8 +4,8 @@ Smart skeleton states for React, Vue, Svelte, and vanilla JavaScript.
 
 Wrap what you'd render once your data arrives. While it loads, skullet lays that
 content out unseen and draws a skeleton over it: a bar for every line of text,
-a block for every image, control and button. The skeleton takes exactly the
-space the content will, so nothing moves when it arrives.
+a block for every image, control and button. The skeleton takes about the space
+the content will, and the reveal eases any difference.
 
 ## Installation
 
@@ -161,7 +161,7 @@ nonce can differ per request. React, Vue and Svelte each export one.
 import { SkulletProvider } from "skullet/react";
 
 <SkulletProvider
-  nonce={nonce} // on the inline script and stylesheets, for a Content Security Policy
+  nonce={nonce} // for a Content Security Policy, below
   mode="system" // or "light" / "dark"
   theme={theme} // below
   text={{ top: "ascender", bottom: "descender" }} // where each line of text is drawn
@@ -203,7 +203,7 @@ const theme = {
 
 - `speed` is set per animation: a shimmer loops in 4s or 2s, a pulse in 2.4s
   or 1.2s. A shimmer keeps the pace it has across a 1280px screen on any
-  width, so a wide monitor doesn't make it race.
+  width, and its highlights pass as often, so no screen makes it race.
 - `shimmer` sweeps one highlight across the whole page; `group-shimmer` gives
   each skeleton a sweep of its own; `pulse` fades every skeleton softly in and out.
   Each keeps one phase across the page.
@@ -213,6 +213,10 @@ const theme = {
   its own, and plain CSS can set them without a provider. Vanilla JavaScript
   has `applyTheme(theme, mode)`, and `themeVariables(theme, mode)` returns
   them for a style attribute.
+
+- A value that could reach past its own declaration — one holding `{`, `}`, `;`,
+  `<`, a backslash, a comment or `url()`, or an unclosed bracket or quote — is
+  left out, with a warning in development.
 
 The docs have a theme creator to try them in.
 
@@ -273,18 +277,62 @@ measured from.
 Skullet uses the best it has, in this order:
 
 1. The data on screen, when you force `loading` over it.
-2. The data it last showed under the same `id`, so a reload is exact.
+2. The data it last showed under the same `id`, so a reload is as close as its data.
 3. The shape remembered from a previous visit.
 4. Your `sample`.
-5. Plain children, rendered without their data.
+5. Plain children, rendered without their data. Empty text gets a length that
+   suits its tag: a couple of words for a heading, a couple of sentences for a
+   paragraph. It varies from one item of a list to the next, with less in each.
+   Content that's fed its data, by a function, a Vue slot or a Svelte snippet, is
+   drawn this way too, with three rows to a list. It goes through your own
+   components without running their effects or mount hooks, though what runs as a
+   component is made still does: Vue's `setup` and `watchEffect`, Svelte's script
+   and `$effect.pre`. It falls back to generic lines if a component throws or
+   waits, as one does that formats a date with `Intl`, `toISOString` or most date
+   libraries, or, in React, if the data goes to a class, a context provider or a
+   lazy component: pass a `sample` for those. Vue content that uses the app's
+   router or stores needs a `sample` to draw its layout, too, and Svelte content
+   that writes to its context. Elsewhere, don't write to a store while a component
+   renders or is made: it could keep a blank value from the made-up data.
+   Code that runs straight away in a component runs with made-up data, so one
+   that fetches there wants a `sample`, as does a Svelte one that calls a
+   callback there: the page's own would hear it. Images, frames and videos in it
+   load nothing, so size them with CSS, or with `width` and `height`.
 6. A few generic lines, with a warning in development.
 
 In development, skullet warns when a skeleton and its content differ in size,
 and when data-driven content has no `sample` it logs one for you to paste, with
 your data's keys and lengths and every value replaced.
 
-Remembered shapes keep layout, never content: text is replaced with filler,
-and media sources and form values are dropped. Clear them on sign-out:
+Within a visit a shape is kept in memory, with its text masked: each letter,
+digit and emoji is replaced by a stand-in, so it wraps within a line or so of
+the real text. Class names, ids and inline sizes stay as they are. Across visits
+`localStorage` holds a rougher copy. Text, links, labels, media sources and form
+values are left out of it, but anyone who can read the device's storage can
+still see:
+
+- The markup's structure, so how many rows a list had.
+- Class names, ids and attributes your CSS selects by, as they're written there:
+  `.status-overdue` or `[data-plan="free"]` says what it says.
+- Sizes and colours in inline styles, exactly, whether written in your markup or
+  set by a script: a progress bar's `width: 73%` is stored as 73%. So is the size
+  of each image and field.
+- A rough width for each text and whether it's one long word, with a count of
+  the line breaks typed in it, rough above three.
+- A hash of the `id`, or of the page's path and markup. It can't be read at a
+  glance, but a guess at it can be checked, so use `remember={false}` where an
+  address or `id` is sensitive, and `forgetShapes()` on sign-out.
+
+Shapes are stored when the page is idle, usually within a second or two. Content
+that leaves sooner isn't remembered for the next visit.
+
+Text that wrapped can come back a line out at another width, and the reveal
+eases to the difference. A shape isn't stored if it holds more than about
+1,000 words, if it comes out far from the content's height, or if it depends on a stylesheet skullet can't read: one from
+another origin, linked without `crossorigin`.
+
+Clear them on sign-out, here and in every open tab. Clear your data first:
+content rendered again afterwards is remembered again.
 
 ```ts
 import { forgetShapes } from "skullet";
@@ -300,7 +348,8 @@ option and `<skullet-reveal>` as `remember="false"`.
 ## Hints
 
 - `skullet-block` draws an element as one block.
-- `skullet-ignore` draws nothing for an element.
+- `skullet-ignore` draws nothing for an element. An empty one, like a divider
+  line, stays on screen.
 - In React, a component with a static `Skeleton` is rendered as that instead:
 
 ```tsx
@@ -332,6 +381,51 @@ else, import it once:
 import "skullet/styles.css";
 ```
 
+## Content Security Policy
+
+With `nonce` on the provider, skullet works under
+`script-src 'nonce-…'; style-src 'nonce-…'`: it's set on the inline script and
+every stylesheet skullet adds, and everything else is styled by script, which
+the policy allows. Without a provider, pass it where the skeleton is made:
+
+```ts
+new Reveal(element, { nonce });
+createSkeletonBox(options, { nonce });
+applyTheme(theme, mode, { nonce });
+```
+
+```html
+<skullet-reveal nonce="…" loading>…</skullet-reveal>
+```
+
+- **Server HTML** needs `skullet/styles.css` as before, loaded in a way your
+  policy allows. On React 19 the provider renders the stylesheet instead, in
+  place and with the nonce.
+- **`style-src 'self'`** works with `skullet/styles.css` loaded and no `theme`,
+  `mode` or `text` on the provider: put `skulletCSS(…)` in a stylesheet of your
+  own. On React 19, render on the server with `styles={false}` on the provider.
+  The inline script in server HTML still needs a nonce in `script-src`.
+- **Style attributes in server HTML** are blocked by either policy, and no nonce
+  covers them. `SkeletonBox` has one: it has no height, and the browser reports
+  it, until the page hydrates. So do inline styles of your own. Add
+  `style-src-attr 'unsafe-inline'` to allow them.
+- A remembered shape keeps only the inline styles your policy let through.
+
+### Trusted Types
+
+Skullet works under `require-trusted-types-for 'script'`. If you list policies
+by name, allow `skullet`, beside your framework's own:
+
+```
+trusted-types skullet vue svelte-trusted-html
+```
+
+It's used only to read back remembered shapes, which are sanitized before they
+reach the page. Left out, no shapes are remembered, with a warning in
+development; skeletons are drawn from your children or `sample`. Svelte doesn't
+start without `svelte-trusted-html`. Vue runs without `vue`, unless a template
+has static HTML or `v-html`.
+
 ## Testing
 
 Skullet runs in jsdom and happy-dom. With no layout there's nothing to
@@ -344,6 +438,8 @@ skeleton: query by role, which skips it, rather than by text.
 - Every skeleton on the page shimmers in one stream, however late it mounts.
 - An image never holds anything else back: each one still loading keeps a skeleton
   of its own until it has loaded and decoded, then the two crossfade.
+- An inline SVG icon loads as its own shape, inner details cut out; add
+  `skullet-block` to draw it as a box.
 - Fades and the shimmer respect `prefers-reduced-motion`.
 - Give images a size (`width` and `height`, or an `aspect-ratio`); one that only
   gets it on load moves once it does, and the development warning names it.

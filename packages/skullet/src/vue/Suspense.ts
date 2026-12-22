@@ -5,17 +5,19 @@ import {
   onMounted,
   ref,
   Suspense,
+  watch,
   type PropType,
 } from "vue";
 import {
-  ATTR_LOADING,
   ATTR_PANE,
   ATTR_REVEAL,
   boxOf,
+  copyOf,
   fadeIn,
   fadeOut,
-  Ghost,
+  keepChoices,
   Memory,
+  redraw,
 } from "../lib";
 import { useSkullet } from "./config";
 import { Loading, useStyles } from "./Skeleton";
@@ -52,7 +54,7 @@ const Fallback = defineComponent({
 
       // Measured now, alone in flow; the copy fades out once the content has decided how it arrives
       const box = boxOf(pane);
-      const copy = pane.cloneNode(true) as HTMLElement;
+      const copy = copyOf(pane);
       props.state.exit = () => {
         Object.assign(copy.style, {
           position: "absolute",
@@ -60,14 +62,10 @@ const Fallback = defineComponent({
           left: `${box.left}px`,
           width: `${box.width}px`,
         });
+        keepChoices();
         reveal.prepend(copy);
 
-        // A clone leaves its skeleton's shadow root behind; draw it again
-        const loading = copy.querySelector<HTMLElement>(`[${ATTR_LOADING}]`);
-        if (loading) {
-          const { id, remember } = props;
-          new Ghost(loading, { id, exact: true, remember }).destroy();
-        }
+        redraw(copy, { id: props.id, remember: props.remember });
         fadeOut(copy, box).then(() => copy.remove());
       };
     });
@@ -113,6 +111,11 @@ const Content = defineComponent({
       const { id, remember } = props;
       memory = new Memory(pane, { id, remember });
     });
+    watch(
+      () => [props.id, props.remember] as const,
+      ([id, remember]) => memory?.update({ id, remember }),
+      { flush: "post" },
+    );
     onBeforeUnmount(() => memory?.destroy());
 
     return () => h("div", { ref: element, [ATTR_PANE]: "" }, slots.default?.());

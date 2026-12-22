@@ -1,4 +1,6 @@
 import { ATTR_EXITING, CASCADE_SPREAD, FADE_DURATION } from "./constants";
+import { native } from "./native";
+import { KEPT } from "./styles";
 
 /** Where one piece of a reveal sits: a piece of content arriving, or a rect of the skeleton leaving. */
 export type Piece = {
@@ -37,11 +39,11 @@ export type Wipe = {
   mask: (progress: number, pane: WipePane) => string;
   /** The outgoing pane's; the inverse of `mask` when left out. */
   out?: (progress: number, pane: WipePane) => string;
-  /** Runs once on the incoming pane; `progress` keeps counting past 1. */
+  /** Runs once on the incoming pane; `progress` keeps counting past 1. What it returns undoes it, called if the wipe gives way. */
   effect?: (
     element: HTMLElement,
     front: WipePane & { progress: () => number },
-  ) => void;
+  ) => void | (() => void);
 };
 
 /** How content replaces its skeleton; what `choose` returns as content lands wins over the fields beside it. */
@@ -148,14 +150,16 @@ export function noteSkeleton(
 export function pieces(root: Element): Element[] {
   const found: Element[] = [];
   const visit = (element: Element) => {
-    for (const child of element.children) {
+    for (const node of native(element).children) {
+      const child = native(node);
+      if (child.matches(KEPT)) continue;
       const ownText = [...child.childNodes].some(
         (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
       );
       if (!child.firstElementChild || ownText || child.localName === "svg") {
-        found.push(child);
+        found.push(node);
       } else {
-        visit(child);
+        visit(node);
       }
     }
   };
@@ -163,23 +167,40 @@ export function pieces(root: Element): Element[] {
   return found;
 }
 
-// A row of a list or a card of a grid: the piece's nearest ancestor with two or more siblings like it
-function unitOf(piece: Element, root: Element): Element {
-  for (
-    let element: Element | null = piece;
-    element && element !== root;
-    element = element.parentElement
-  ) {
-    const parent = element.parentElement;
-    if (!parent) break;
-    const alike = [...parent.children].filter(
-      (sibling) =>
-        sibling.localName === element!.localName &&
-        sibling.className === element!.className,
-    );
-    if (alike.length >= 3) return element;
-  }
-  return piece;
+/** Finds the row of a list or the card of a grid a piece is in: its nearest ancestor with two or more siblings like it. */
+function unitFinder(root: Element) {
+  const counts = new Map<Element, Map<string, number>>();
+  const kindOf = (element: Element) => {
+    const { localName, className } = native(element);
+    return `${localName} ${className}`;
+  };
+
+  const alike = (element: Element, parent: Element) => {
+    // An svg's className is an object, never equal to a sibling's
+    if (typeof native(element).className !== "string") return 1;
+    let kinds = counts.get(parent);
+    if (!kinds) {
+      counts.set(parent, (kinds = new Map()));
+      for (const child of native(parent).children) {
+        const kind = kindOf(child);
+        kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+      }
+    }
+    return kinds.get(kindOf(element)) ?? 0;
+  };
+
+  return (piece: Element): Element => {
+    for (
+      let element: Element | null = piece;
+      element && element !== root;
+      element = native(element).parentElement
+    ) {
+      const parent: Element | null = native(element).parentElement;
+      if (!parent) break;
+      if (alike(element, parent) >= 3) return element;
+    }
+    return piece;
+  };
 }
 
 const contains = (outer: DOMRect, inner: DOMRect) => {
@@ -205,6 +226,26 @@ export function revealBox(root: Element): DOMRect {
 
 const clamp = (value: number, max: number) => Math.min(Math.max(value, 0), max);
 
+const BAND = 64; // px of height: units are looked up by the bands they cross, not one by one
+
+/** Looks up the first of `units` holding a rect's centre. */
+function unitHolding<T extends { rect: DOMRect }>(units: Iterable<T>) {
+  const bands = new Map<number, T[]>();
+  const bandOf = (y: number) => Math.floor(y / BAND);
+  for (const unit of units) {
+    const last = bandOf(unit.rect.bottom);
+    for (let band = bandOf(unit.rect.top); band <= last; band++) {
+      const crossing = bands.get(band);
+      if (crossing) crossing.push(unit);
+      else bands.set(band, [unit]);
+    }
+  }
+  return (rect: DOMRect) =>
+    bands
+      .get(bandOf(rect.top + rect.height / 2))
+      ?.find((unit) => contains(unit.rect, rect));
+}
+
 let batch = -Infinity;
 
 /** Times each piece of `content`, and each skeleton rect it replaces, by `order`. */
@@ -226,17 +267,20 @@ function sequencePlan(
   const sizeOf = (element: Element) =>
     parseFloat(getComputedStyle(element).fontSize) || 16;
 
+  const unitOf = unitFinder(content);
   for (const piece of pieces(content)) {
-    const element = unitOf(piece, content);
+    const element = unitOf(piece);
     let unit = units.get(element);
     if (!unit) {
-      unit = { rect: element.getBoundingClientRect(), size: 0 };
+      unit = { rect: native(element).getBoundingClientRect(), size: 0 };
       units.set(element, unit);
     }
     const size = sizeOf(piece);
     unit.size = Math.max(unit.size, size);
     found.set(piece, { unit, size });
   }
+
+  const unitAt = unitHolding(units.values());
 
   const at = (piece: Piece) => {
     const delay = order(piece);
@@ -253,7 +297,7 @@ function sequencePlan(
       const piece = found.get(element);
       if (!piece) return null;
       return at({
-        rect: element.getBoundingClientRect(),
+        rect: native(element).getBoundingClientRect(),
         unit: piece.unit.rect,
         secondary: piece.size < piece.unit.size,
         reveal,
@@ -261,9 +305,7 @@ function sequencePlan(
       });
     },
     boneDelay: (rect) => {
-      const unit = [...units.values()].find((unit) =>
-        contains(unit.rect, rect),
-      );
+      const unit = unitAt(rect);
       return at({
         rect,
         unit: unit?.rect ?? null,

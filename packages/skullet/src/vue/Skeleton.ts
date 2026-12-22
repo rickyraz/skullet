@@ -2,14 +2,19 @@ import {
   defineComponent,
   getCurrentInstance,
   h,
+  inject,
+  onActivated,
   onBeforeMount,
   onBeforeUnmount,
   onMounted,
+  onUpdated,
   onUnmounted,
   ref,
+  ssrContextKey,
   Transition,
   watch,
   type PropType,
+  type Slot,
   type VNodeChild,
 } from "vue";
 import {
@@ -28,18 +33,23 @@ import {
   Ghost,
   INLINE_SCRIPT,
   INLINE_STUB,
+  keepChoices,
   Memory,
   removeStyles,
+  restyle,
   shimmer,
   skeletonBoxStyle,
   type MemoryOptions,
+  shapeEra,
 } from "../lib";
 import { claimStub, useSkullet } from "./config";
+import { StandIn } from "./standin";
 
 const length = [String, Number] as PropType<string | number>;
 
 export function useStyles() {
-  onBeforeMount(addStyles);
+  const config = useSkullet();
+  onBeforeMount(() => addStyles(config.nonce));
   onUnmounted(removeStyles);
 }
 
@@ -53,9 +63,15 @@ export const SkeletonBox = defineComponent({
   setup(props) {
     const element = ref<HTMLElement | null>(null);
     useStyles();
-    onMounted(() => {
+    const start = () => {
       if (element.value) shimmer(element.value);
+    };
+    onMounted(() => {
+      if (element.value) restyle(element.value);
+      start();
     });
+    // Its motion is dropped while KeepAlive holds it out of the page
+    onActivated(start);
     return () =>
       h("span", {
         ref: element,
@@ -73,10 +89,15 @@ export const Loading = defineComponent({
     refetch: Boolean,
     remember: { type: Boolean, default: undefined },
     label: String,
+    /** Content fed data, to draw without any. */
+    awaiting: Function as PropType<Slot>,
   },
   setup(props, { slots }) {
     const element = ref<HTMLElement | null>(null);
     const config = useSkullet();
+    // Only in server HTML, and as it hydrates: a script Vue creates never runs, and Trusted Types can refuse it
+    const served =
+      !!inject(ssrContextKey, null) || !!getCurrentInstance()?.vnode.el;
     const script = claimStub() ? INLINE_STUB : INLINE_SCRIPT;
     let ghost: Ghost | null = null;
 
@@ -88,9 +109,12 @@ export const Loading = defineComponent({
           exact: props.exact,
           refetch: props.refetch,
           remember: props.remember,
+          settle: true,
+          nonce: config.nonce,
         });
       }
     };
+    onBeforeMount(keepChoices);
     onMounted(attach);
     watch(() => [props.id, props.exact, props.refetch, props.remember], attach);
     onBeforeUnmount(() => ghost?.destroy());
@@ -107,12 +131,25 @@ export const Loading = defineComponent({
           inert: "",
         },
         [
-          h("div", { [ATTR_GHOST]: "" }, slots.default?.()),
+          h(
+            "div",
+            { [ATTR_GHOST]: "" },
+            props.awaiting
+              ? [
+                  h(StandIn, {
+                    slot: props.awaiting,
+                    id: props.id,
+                    remember: props.remember,
+                    served,
+                  }),
+                ]
+              : slots.default?.(),
+          ),
           h("div", { [ATTR_SNAPSHOT]: "" }),
           h("div", { [ATTR_LAYER]: "" }),
         ],
       ),
-      h("script", { nonce: config.nonce, innerHTML: script }),
+      served ? h("script", { nonce: config.nonce, innerHTML: script }) : null,
     ];
   },
 });
@@ -129,6 +166,7 @@ const Content = defineComponent({
     onMounted(() => {
       if (element.value) memory = new Memory(element.value, props.memory);
     });
+    onUpdated(() => memory?.update(props.memory));
     onBeforeUnmount(() => memory?.destroy());
 
     return () => h("div", { ref: element }, slots.default?.());
@@ -159,7 +197,7 @@ export const Skeleton = defineComponent({
     const instance = getCurrentInstance();
     const config = useSkullet();
     // The last data shown, so a reload's skeleton has its exact shape — of the same `id` only
-    let last: { id?: string; data: unknown } | null = null;
+    let last: { id?: string; data: unknown; era: number } | null = null;
     // The pane on screen and the one before it, so content knows whether it replaced a skeleton
     let shown: string | null = null;
     let from: string | null = null;
@@ -170,7 +208,10 @@ export const Skeleton = defineComponent({
       const driven = !!instance?.vnode.props && "data" in instance.vnode.props;
       const data = props.data;
       const remember = props.remember ?? config.remember;
-      if (data != null) last = { id: props.id, data };
+      // Rendered again, the same data keeps its era: it may have been forgotten since
+      if (data != null && (last?.data !== data || last.id !== props.id)) {
+        last = { id: props.id, data, era: shapeEra() };
+      }
 
       const show = (value: unknown): VNodeChild =>
         driven
@@ -187,17 +228,29 @@ export const Skeleton = defineComponent({
       let key: string;
       let content: VNodeChild;
       if (loading) {
-        const previous = last as { id?: string; data: unknown } | null;
+        const previous = last as {
+          id?: string;
+          data: unknown;
+          era: number;
+        } | null;
         const real =
-          data ?? (previous && previous.id === props.id ? previous.data : null);
+          data ??
+          (previous && previous.id === props.id && previous.era === shapeEra()
+            ? previous.data
+            : null);
         key = "skeleton";
         content = slots.skeleton
-          ? // Marked as drawing its own skeleton, so the reveal treats it as one
-            h(
-              "div",
-              { [ATTR_OWN]: "", "aria-hidden": "true" },
-              slots.skeleton(),
-            )
+          ? [
+              props.label
+                ? h("span", { [ATTR_STATUS]: "" }, props.label)
+                : null,
+              // Marked as drawing its own skeleton, so the reveal treats it as one
+              h(
+                "div",
+                { [ATTR_OWN]: "", "aria-hidden": "true", inert: "" },
+                slots.skeleton(),
+              ),
+            ]
           : h(
               Loading,
               {
@@ -206,6 +259,10 @@ export const Skeleton = defineComponent({
                 refetch: data != null,
                 remember,
                 label: props.label,
+                awaiting:
+                  driven && (real ?? props.sample) == null
+                    ? slots.default
+                    : undefined,
               },
               () => show(real ?? props.sample),
             );

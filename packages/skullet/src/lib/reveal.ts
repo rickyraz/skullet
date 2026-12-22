@@ -1,4 +1,5 @@
 import { ATTR_GHOST, ATTR_PANE, ATTR_REVEAL, ATTR_STATUS } from "./constants";
+import { keepChoices } from "./fields";
 import { fadeIn, fadeOut } from "./fade";
 import type { RevealMode } from "./plan";
 import { Ghost, type GhostOptions } from "./ghost";
@@ -16,6 +17,8 @@ export type RevealOptions = {
   onReveal?: () => void;
   /** Set to `false` to neither store this shape nor draw from a stored one. */
   remember?: boolean;
+  /** Set on the stylesheet skullet adds, for a Content Security Policy. */
+  nonce?: string;
 };
 
 /** Shows a skeleton of content while it loads, then crossfades to the content itself. */
@@ -29,7 +32,7 @@ export class Reveal {
     private element: HTMLElement,
     private options: RevealOptions = {},
   ) {
-    addStyles();
+    addStyles(options.nonce);
     element.setAttribute(ATTR_REVEAL, "");
   }
 
@@ -44,6 +47,7 @@ export class Reveal {
     if (content) ghost.append(content);
     loading.append(ghost);
 
+    keepChoices();
     const pane = this.swap(loading);
     // Outside the skeleton, which is hidden from screen readers
     if (this.options.label) {
@@ -53,8 +57,14 @@ export class Reveal {
       pane.prepend(status);
     }
     this.element.setAttribute("aria-busy", "true");
-    const { id, remember } = this.options;
-    this.ghost = new Ghost(loading, { ...options, id, remember });
+    const { id, remember, nonce } = this.options;
+    this.ghost = new Ghost(loading, {
+      ...options,
+      id,
+      remember,
+      nonce,
+      settle: true,
+    });
     return pane;
   }
 

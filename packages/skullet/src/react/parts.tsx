@@ -14,44 +14,57 @@ import {
   fadeIn,
   fadeOut,
   Ghost,
+  hasStyles,
   INLINE_SCRIPT,
   INLINE_STUB,
+  keepChoices,
   Memory,
   removeStyles,
   SKULLET_CSS,
   type MemoryOptions,
   type PaneBox,
 } from "../lib";
-import { useBoot, useReveal, useSkullet } from "./config";
+import {
+  REACT_19,
+  rendersStyles,
+  useBoot,
+  useReveal,
+  useSkullet,
+} from "./config";
 
 export const useIsomorphicLayoutEffect =
   typeof window === "undefined" ? React.useEffect : React.useLayoutEffect;
 
-export const useStyles = () =>
+export const useStyles = () => {
+  const { nonce, styles } = useSkullet();
   React.useInsertionEffect(() => {
-    addStyles();
+    // Not in the page yet, as it goes in with the provider
+    if (rendersStyles(styles, nonce)) return;
+    addStyles(nonce);
     return removeStyles;
   }, []);
-
-const REACT_19 = Number(React.version.split(".")[0]) >= 19;
+};
 
 // React 19 hoists a <style> with `href` and `precedence` into <head> once, server-rendered included
 export const Styles = () => {
-  const { nonce } = useSkullet();
-  if (!REACT_19) return null;
-  const hoisted = { href: "skullet", precedence: "medium", nonce };
+  const { nonce, styles } = useSkullet();
+  const [present] = React.useState(
+    () => REACT_19 && typeof document !== "undefined" && hasStyles(),
+  );
+  if (!REACT_19 || nonce || styles === false || present) return null;
+  const hoisted = { href: "skullet", precedence: "medium" };
   return <style {...(hoisted as object)}>{SKULLET_CSS}</style>;
 };
 
 // A boolean from React 19; before it, an unknown attribute that only renders as a string
-const inert = (REACT_19 ? { inert: true } : { inert: "" }) as object;
+export const inert = (REACT_19 ? { inert: true } : { inert: "" }) as object;
 
 type WithOwnSkeleton = {
   Skeleton?: React.ComponentType<Record<string, unknown>>;
 };
 
 // Only reaches elements passed as children, not what a component renders internally
-const swapOwnSkeletons = (node: React.ReactNode): React.ReactNode => {
+export const swapOwnSkeletons = (node: React.ReactNode): React.ReactNode => {
   const swapped = React.Children.map(node, (child) => {
     if (!React.isValidElement<{ children?: React.ReactNode }>(child)) {
       return child;
@@ -83,7 +96,7 @@ const swapOwnSkeletons = (node: React.ReactNode): React.ReactNode => {
 const subscribe = () => () => {};
 
 // True while rendering on the server and hydrating that markup; false for anything rendered on the client
-const useServerRendered = () =>
+export const useServerRendered = () =>
   React.useSyncExternalStore(
     subscribe,
     () => false,
@@ -120,9 +133,19 @@ export const Loading = ({
     boot.sent = true;
   }
 
+  // The one effect React runs before what it's mounting goes in
+  React.useInsertionEffect(keepChoices, []);
+
   useIsomorphicLayoutEffect(() => {
     if (!ref.current) return;
-    const ghost = new Ghost(ref.current, { id, exact, refetch, remember });
+    const ghost = new Ghost(ref.current, {
+      id,
+      exact,
+      refetch,
+      remember,
+      settle: true,
+      nonce,
+    });
     return () => ghost.destroy();
   }, [id, exact, refetch, remember]);
 
@@ -187,6 +210,10 @@ export const Pane = ({
     };
     // Mount only — a pane's role is fixed for its lifetime
   }, []);
+
+  useIsomorphicLayoutEffect(() => {
+    if (memory) registry.get(id)?.memory?.update(memory);
+  }, [memory?.id, memory?.remember]);
 
   useIsomorphicLayoutEffect(() => {
     if (!exiting || !ref.current) return;

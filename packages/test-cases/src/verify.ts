@@ -14,8 +14,27 @@ const TEXT_LEAVES =
 /** Every bone drawn under `root` — they live in each layer's shadow root. */
 export const bonesIn = (root: ParentNode): Element[] =>
   [...root.querySelectorAll("[skullet-layer]")].flatMap((layer) =>
-    layer.shadowRoot ? [...layer.shadowRoot.children] : [],
+    layer.shadowRoot
+      ? [...layer.shadowRoot.querySelectorAll("[skullet-rect]")]
+      : [],
   );
+
+// A long paragraph's lines have small gaps in them: the two halves count as one
+const joined = (bones: Box[]): Box[] => {
+  const whole: Box[] = [];
+  for (const bone of [...bones].sort((a, b) => a.left - b.left)) {
+    const first = whole.find(
+      (line) =>
+        Math.abs(line.top - bone.top) < 0.1 &&
+        Math.abs(line.bottom - bone.bottom) < 0.1 &&
+        bone.left > line.right &&
+        bone.left - line.right < (bone.bottom - bone.top) * 0.6,
+    );
+    if (first) first.right = bone.right;
+    else whole.push({ ...bone });
+  }
+  return whole;
+};
 
 const box = (rect: DOMRect): Box => ({
   left: rect.left,
@@ -114,9 +133,10 @@ export function verifyCoverage(
   const bones = bonesIn(root).map((bone) => box(bone.getBoundingClientRect()));
   const failures: string[] = [];
 
+  const bars = joined(bones);
   const lines = textFragments(ghost);
   for (const line of lines) {
-    const covered = bones.some((bone) => {
+    const covered = bars.some((bone) => {
       const middle = (bone.top + bone.bottom) / 2;
       return (
         bone.left <= line.left + TOLERANCE &&
@@ -145,7 +165,7 @@ export function verifyCoverage(
   for (const element of ghost.querySelectorAll('[data-expect="lines"]')) {
     const area = box(element.getBoundingClientRect());
     const expected = lineCount(textFragments(element));
-    const inside = bones.filter((bone) => {
+    const inside = bars.filter((bone) => {
       const x = (bone.left + bone.right) / 2;
       const y = (bone.top + bone.bottom) / 2;
       return (
@@ -202,13 +222,24 @@ const sizeOf = (element: HTMLElement) => ({
 const compare = (
   skeleton: { width: number; height: number },
   content: { width: number; height: number },
+  off = TOLERANCE,
 ): string[] =>
   Math.abs(skeleton.width - content.width) <= TOLERANCE &&
-  Math.abs(skeleton.height - content.height) <= TOLERANCE
+  Math.abs(skeleton.height - content.height) <= off
     ? []
     : [
         `skeleton ${skeleton.width}×${skeleton.height}px, content ${content.width}×${content.height}px`,
       ];
+
+/** The tallest line of text in `root`. */
+const lineIn = (root: Element) =>
+  Math.max(
+    TOLERANCE,
+    ...Array.from(root.querySelectorAll("*"), (element) => {
+      const { lineHeight, fontSize } = getComputedStyle(element);
+      return parseFloat(lineHeight) || parseFloat(fontSize) * 1.5;
+    }),
+  );
 
 /** Revealing content after a skeleton drawn from that same content moves nothing. */
 export function verifyNoJump(
@@ -225,7 +256,7 @@ export function verifyNoJump(
   return result(compare(skeleton, content), `${content.height}px either side`);
 }
 
-/** A skeleton drawn from the shape remembered on the last reveal is the content's size. */
+/** A skeleton drawn from the shape remembered on the last reveal is the content's size, within a line for one whose text was only masked. */
 export function verifyRecall(
   t: SkulletApi,
   testCase: GeometryCase,
@@ -234,15 +265,25 @@ export function verifyRecall(
 ): Result {
   stageFor(testCase, stage);
   t.forgetShapes();
-  const reveal = new t.Reveal(stage, { id: `case:${testCase.label}` });
-  const content = sizeOf(reveal.show(fragment(testCase.html)));
-  // Leaves only what was stored, with the text replaced
-  if (persisted) t.forgetShapes({ persisted: false });
+  const id = `case:${testCase.label}`;
+  let reveal = new t.Reveal(stage, { id });
+  const shown = reveal.show(fragment(testCase.html));
+  const content = sizeOf(shown);
+  const line = persisted ? TOLERANCE : lineIn(shown);
+  if (persisted) {
+    // Stores it while it's shown; again once it's gone, as leaving saves it to memory
+    t.forgetShapes({ persisted: false });
+    reveal.destroy();
+    stage.replaceChildren();
+    t.forgetShapes({ persisted: false });
+    reveal = new t.Reveal(stage, { id });
+  }
 
   const loading = reveal.load();
-  const failures = compare(sizeOf(loading), content);
-  if (!bonesIn(loading).length) failures.push("no bones drawn");
+  const failures = compare(sizeOf(loading), content, line);
+  // Draws what's still waiting on its microtask
   reveal.destroy();
+  if (!bonesIn(loading).length) failures.push("no bones drawn");
   t.forgetShapes();
   return result(failures, `${content.height}px either side`);
 }
