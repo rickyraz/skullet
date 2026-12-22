@@ -4,14 +4,14 @@ skullet is a smart skeleton loading component. pnpm workspace, published from `p
 
 ## Layout
 
-| Path                                                 | What                                                                                              |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Path                                                 | What                                                                                                      |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | [packages/skullet/](packages/skullet/)               | The library. Core + React / Vue / Svelte / Solid wrappers + a custom element. The only published package. |
-| [packages/test-cases/](packages/test-cases/)         | Shared geometry corpus. Consumed by vitest _and_ the site's `/lab`.                               |
-| [site/](site/)                                       | Next.js docs site — skullet.lochie.me.                                                            |
-| [apps/](apps/)                                       | One integration example per framework. Not published, ignored by changesets.                      |
-| [e2e/](e2e/)                                         | Playwright against the built site: goldens and pixel checks, three browsers plus Safari 18.       |
-| [scripts/bundle-sizes.mjs](scripts/bundle-sizes.mjs) | Measures dist gzip sizes into `/lab`. Runs in `site:build`.                                       |
+| [packages/test-cases/](packages/test-cases/)         | Shared geometry corpus. Consumed by vitest _and_ the site's `/lab`.                                       |
+| [site/](site/)                                       | Next.js docs site — skullet.lochie.me.                                                                    |
+| [apps/](apps/)                                       | One integration example per framework. Not published, ignored by changesets.                              |
+| [e2e/](e2e/)                                         | Playwright against the built site: goldens and pixel checks, three browsers plus Safari 18.               |
+| [scripts/bundle-sizes.mjs](scripts/bundle-sizes.mjs) | Measures dist gzip sizes into `/lab`. Runs in `site:build`.                                               |
 
 ## Commands
 
@@ -24,7 +24,7 @@ pnpm test         # vitest, skullet only — happy-dom and Chromium
 pnpm typecheck    # tsc --noEmit, skullet only
 pnpm lint         # skullet + site
 pnpm site:dev
-pnpm example:react   # also :vue :svelte :svelte-ssr :solid :typescript
+pnpm example:react   # also :vue :svelte :svelte-ssr :solid :solid-ssr :typescript
 pnpm e2e          # the built site in Chromium, WebKit, Firefox — `pnpm site:build` first
 pnpm e2e:update   # re-record golden screenshots, after a change you meant
 pnpm e2e:safari18 # the built site in WebKit 18.2, served on :3123
@@ -96,7 +96,7 @@ All behaviour lives in the core, [src/lib/](packages/skullet/src/lib/); the wrap
 - **`SkeletonSuspense`** (React, Vue) — Suspense drops its fallback the instant content resolves, so the fallback's cleanup leaves a copy behind to fade out over it. Clones lose shadow roots; the copy's bones, and any box in a skeleton of its own, are drawn again (`redraw`). Vue unmounts the fallback before mounting the content, so the copy waits for the content's `fadeIn` to have decided the plan. Svelte has no stable Suspense: its `Skeleton` takes a promise as `data` instead.
 - **`onReveal`** — fires once content has come in over a skeleton, on the content pane's `fadeIn` resolving: React and `Reveal` a prop or option, Vue a `reveal` event, Svelte `onreveal`, the custom element a `reveal` event.
 - **Custom element** ([src/element/](packages/skullet/src/element/)) — `<skullet-reveal>`, a thin layer over `Reveal`, defined on import of `skullet/element` (in `sideEffects`). Its children are the first content: a skeleton with `loading`.
-- **Solid** ([src/solid/](packages/skullet/src/solid/)) — Solid 2 only, client-only, written without JSX so tsup builds it as plain TypeScript. `Skeleton` drives a `Reveal` from `data`, usually an async memo's value: its content is rendered once under its own `<Loading>`, so a first read that isn't ready waits there rather than holding the page, and that boundary's fallback tells whether it was ready. `isPending` brings the skeleton back, drawn from a copy of what's on screen. Never catch a not-ready read: Solid stops re-running the computation and refetches in a loop.
+- **Solid** ([src/solid/](packages/skullet/src/solid/)) — Solid 2 only, written without JSX so tsup builds it as plain TypeScript: `element` goes through Solid's `Dynamic`, so a server and a client create the same tree, with the same ids. `Skeleton` drives a `Reveal` from `data`, usually an async memo's value: its content is rendered once, when there's first data, under its own `<Loading>`, so a read that isn't ready waits there rather than holding the page. That boundary's fallback is the first skeleton, in server HTML too; once mounted it's lifted out of Solid's hands and given to `Reveal.adopt`, so it can fade, while the content waits hidden in the page where a stream can fill it. A reveal waits for that, as `data` can be ready while something else its children read is not; the sample has a `<Loading>` of its own for the same reason. After that `isPending` or missing data brings the skeleton back, drawn from a copy of what's on screen. Never catch a not-ready read: Solid stops re-running the computation and refetches in a loop.
 - **Debug** — [debug.ts](packages/skullet/src/lib/debug.ts): one fixed overlay in a shadow root. Ghost reports where a skeleton came from, Memory whether the reveal moved; the jump check runs whenever debug is on, in production too. On for the page (`setDebug`, `?skullet-debug`, the provider's `debug`, which brings the panel) or for a subtree (`[skullet-debug]`). X-ray (`[skullet-xray]` on any ancestor) shows the ghost through the bones while loading.
 - **Accessibility** — the reveal is `aria-busy` while loading; the loading root is `aria-hidden` and `inert` in the markup itself, so a server-rendered skeleton can't take focus before hydration; `label` renders a visually hidden `[skullet-status]` outside it.
 - **Content is read through `native`** ([native.ts](packages/skullet/src/lib/native.ts)) — a form's fields shadow its properties by name (`children`, `parentElement`), so anything walking content reads each node through it. Set-up and saving run in `attempt`, so a failure there is reported and the content still shows.

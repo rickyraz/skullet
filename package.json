@@ -16,6 +16,7 @@
     "example:typescript": "pnpm --filter=typescript-example dev",
     "example:vue": "pnpm --filter=vue-example dev",
     "example:solid": "pnpm --filter=solid-example dev",
+    "example:solid-ssr": "pnpm --filter=solid-ssr-example dev",
     "lint": "pnpm --filter=skullet lint && pnpm --filter=site lint",
     "lint:fix": "pnpm --filter=skullet lint:fix && pnpm --filter=site lint:fix",
     "pre-commit": "pnpm run --filter=skullet pre-commit",

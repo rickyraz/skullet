@@ -41,7 +41,7 @@ type Render = (data: Any) => ReactNode;
 
 declare module "vitest/browser" {
   interface BrowserCommands {
-    serve: () => Promise<string>;
+    serve: (path: string, page?: string) => Promise<string | string[]>;
   }
 }
 
@@ -501,7 +501,9 @@ it("keeps what the server drew as it hydrates, then reveals over it", async () =
   styles.textContent = SKULLET_CSS;
   const server = document.createElement("div");
   document.body.append(styles, server);
-  server.innerHTML = await commands.serve();
+  server.innerHTML = (await commands.serve(
+    "/src/react/__tests__/served.tsx",
+  )) as string;
   const drawn = server.querySelector("[skullet-ghost] section")!;
   const before = server.querySelector("[skullet-ghost]")!.innerHTML;
   const { height } = server.getBoundingClientRect();

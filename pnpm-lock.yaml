@@ -74,6 +74,31 @@ importers:
         specifier: ^8.2.2
         version: 8.2.2(@types/node@24.13.3)(esbuild@0.27.7)(sass@1.93.0)(yaml@2.8.1)
 
+  apps/solid-ssr-example:
+    dependencies:
+      '@solidjs/web':
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
+      skullet:
+        specifier: workspace:*
+        version: link:../../packages/skullet
+      solid-js:
+        specifier: ^2.0.4
+        version: 2.0.4
+    devDependencies:
+      '@babel/core':
+        specifier: ^7.28.4
+        version: 7.28.4
+      '@solidjs/babel-plugin':
+        specifier: ^2.0.3
+        version: 2.0.5(@babel/core@7.28.4)
+      '@solidjs/vite-plugin':
+        specifier: ^3.0.1
+        version: 3.0.1(@babel/core@7.28.4)(@solidjs/babel-plugin@2.0.5(@babel/core@7.28.4))(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.2.2(@types/node@24.13.3)(esbuild@0.27.7)(sass@1.93.0)(yaml@2.8.1))
+      vite:
+        specifier: ^8.2.2
+        version: 8.2.2(@types/node@24.13.3)(esbuild@0.27.7)(sass@1.93.0)(yaml@2.8.1)
+
   apps/svelte-example:
     dependencies:
       skullet:

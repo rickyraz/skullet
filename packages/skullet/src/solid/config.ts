@@ -2,11 +2,11 @@ import {
   createComponent,
   createContext,
   createEffect,
-  createRenderEffect,
+  useContext,
   type Element as SolidElement,
 } from "solid-js";
-import { isServer } from "@solidjs/web";
 import {
+  inlineScriptTag,
   setDebug,
   skulletCSS,
   type RevealMode,
@@ -14,9 +14,10 @@ import {
   type SkulletText,
   type SkulletTheme,
 } from "../lib";
+import { element } from "./element";
 
 export type SkulletConfig = {
-  /** Set on the stylesheet skullet renders, for a Content Security Policy. */
+  /** Set on the inline script and stylesheets skullet renders, for a Content Security Policy. */
   nonce?: string;
   theme?: SkulletTheme;
   mode?: SkulletMode;
@@ -32,33 +33,44 @@ export type SkulletConfig = {
 
 export const SkulletContext = createContext<SkulletConfig | null>(null);
 
-/** Settings for every skullet component inside. */
+// Providers, one per server render, whose full inline script has gone out
+const booted = new WeakSet<SkulletConfig>();
+
+/** The inline script for a server-rendered skeleton: a stub after a provider's first. `discardable` when Solid can drop it before it's sent. */
+export function scriptFor(config: SkulletConfig | null, discardable: boolean) {
+  const stub = !!config && booted.has(config);
+  if (config && !discardable) booted.add(config);
+  return inlineScriptTag(config?.nonce, stub);
+}
+
+/** Settings for every skullet component inside — per request on the server, as a nonce must be. */
 export function SkulletProvider(
   props: SkulletConfig & { children?: SolidElement },
 ): SolidElement {
+  const outer = useContext(SkulletContext);
+  const nonce = () => props.nonce ?? outer?.nonce;
   createEffect(
     () => props.debug,
     (debug) => {
-      if (debug !== undefined && !isServer) setDebug(debug);
+      if (debug !== undefined) setDebug(debug);
     },
   );
 
-  const context = createComponent(SkulletContext, {
-    // The props object itself, so components inside read every change
-    value: props,
-    get children() {
-      return props.children;
-    },
-  });
-  if (isServer) return context;
-
-  const style = document.createElement("style");
-  createRenderEffect(
-    () => [props.nonce, skulletCSS(props)] as const,
-    ([nonce, css]) => {
-      if (nonce) style.nonce = nonce;
-      style.textContent = css;
-    },
-  );
-  return [style, context];
+  return [
+    element("style", {
+      get nonce() {
+        return nonce();
+      },
+      get textContent() {
+        return skulletCSS(props).replaceAll("</", "<\\/");
+      },
+    }),
+    createComponent(SkulletContext, {
+      // Over the props object itself, so components inside read every change
+      value: Object.create(props, { nonce: { get: nonce } }) as SkulletConfig,
+      get children() {
+        return props.children;
+      },
+    }),
+  ];
 }

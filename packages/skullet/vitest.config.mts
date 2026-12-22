@@ -17,7 +17,11 @@ const liveNodes: BrowserCommand<[]> = async ({ context, page }) => {
 };
 
 // HTML as a server renders it, with no `window` in sight
-const serve: BrowserCommand<[]> = async ({ project }) => {
+const serve: BrowserCommand<[path: string, page?: string]> = async (
+  { project },
+  path,
+  name,
+) => {
   const server = await createServer({
     root: project.config.root,
     configFile: false,
@@ -26,8 +30,8 @@ const serve: BrowserCommand<[]> = async ({ project }) => {
     optimizeDeps: { noDiscovery: true },
   });
   try {
-    const page = await server.ssrLoadModule("/src/react/__tests__/served.tsx");
-    return page.serve();
+    const page = await server.ssrLoadModule(path);
+    return await page.serve(name);
   } finally {
     await server.close();
   }

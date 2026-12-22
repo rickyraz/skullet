@@ -308,4 +308,118 @@ describe("Solid Skeleton", () => {
     );
     expect(localStorage.getItem("skullet:shapes")).toBeNull();
   });
+
+  it("runs its children only once there's data, and keeps the last when it goes back to null", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const [user, setUser] = createSignal<User | null>(null);
+    const seen: unknown[] = [];
+    const children = vi.fn((data: Accessor<User>) => {
+      const p = document.createElement("p");
+      insert(p, () => {
+        seen.push(data());
+        return data().name;
+      });
+      return p;
+    });
+    const container = mount(() =>
+      createComponent(Skeleton<User>, {
+        get data() {
+          return user();
+        },
+        children,
+      }),
+    );
+    await settle();
+    expect(children).not.toHaveBeenCalled();
+    expect(reveal(container).getAttribute("aria-busy")).toBe("true");
+
+    setUser(ADA);
+    flush();
+    await settle();
+    expect(container.textContent).toContain("Ada Lovelace");
+    expect(reveal(container).hasAttribute("aria-busy")).toBe(false);
+
+    setUser(null);
+    flush();
+    await settle();
+    expect(reveal(container).getAttribute("aria-busy")).toBe("true");
+    expect(container.querySelector("[skullet-ghost]")?.textContent).toContain(
+      "Ada Lovelace",
+    );
+
+    setUser(GRACE);
+    flush();
+    await settle();
+    expect(container.textContent).toContain("Grace Hopper");
+    expect(children).toHaveBeenCalledTimes(1);
+    expect(seen).not.toContain(null);
+  });
+
+  it("keeps the skeleton until everything its children read is ready", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const api = source();
+    const container = mount(() => {
+      const bio = createMemo(() => api.fetches("bio"));
+      return createComponent(Skeleton<User>, {
+        data: ADA,
+        sample: ADA,
+        children: (user) => card(() => ({ name: user().name, bio: bio().bio })),
+      });
+    });
+    await settle();
+    expect(reveal(container).getAttribute("aria-busy")).toBe("true");
+    expect(bonesIn(container).length).toBeGreaterThan(1);
+
+    api.answer(ADA);
+    await settle();
+    expect(reveal(container).hasAttribute("aria-busy")).toBe(false);
+    expect(container.textContent).toContain(ADA.bio);
+    expect(panes(container)).toHaveLength(1);
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("jumped"));
+  });
+
+  it("keeps a picked radio through a refetch", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const api = source();
+    let reload!: () => void;
+    const container = mount(() => {
+      const user = createMemo(() => api.fetches("ada"));
+      reload = () => {
+        affects(user);
+        refresh(user);
+      };
+      return createComponent(Skeleton<User>, {
+        get data() {
+          return user();
+        },
+        sample: ADA,
+        children: (data) => {
+          const div = card(data);
+          div.insertAdjacentHTML(
+            "beforeend",
+            '<input type="radio" name="plan" value="free" checked><input type="radio" name="plan" value="pro">',
+          );
+          return div;
+        },
+      });
+    });
+    api.answer(ADA);
+    await settle();
+    const pro =
+      panes(container)[0]!.querySelector<HTMLInputElement>("[value=pro]")!;
+    pro.click();
+
+    reload();
+    flush();
+    expect(pro.checked).toBe(true);
+    await settle();
+    expect(pro.checked).toBe(true);
+
+    api.answer(GRACE);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(pro.checked).toBe(true);
+    await settle();
+    expect(pro.isConnected).toBe(true);
+    expect(pro.checked).toBe(true);
+  });
 });

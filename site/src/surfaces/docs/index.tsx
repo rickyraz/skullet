@@ -928,7 +928,8 @@ refresh(user);`}
         <p>
           A bare <code>refresh()</code> is quiet: the old content stays until
           the new answer lands. Failures go to the nearest <code>Errored</code>.
-          It renders on the client only, for now.
+          On a server, what’s ready is in the HTML and the rest streams in
+          behind its skeleton, styled by <code>skullet/styles.css</code>.
         </p>
       </div>
     </Section>
