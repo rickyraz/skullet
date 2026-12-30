@@ -14,7 +14,7 @@ import {
   renderToString,
 } from "@solidjs/web";
 import { Skeleton, SkulletProvider } from "..";
-import { element } from "../element";
+import { element } from "./tag";
 
 /* What the hydration tests render in Node, through the `serve` command, then hydrate in the browser. */
 
