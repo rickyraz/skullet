@@ -53,6 +53,17 @@ it("sends a provider's full script once, with its nonce", async () => {
   expect(html).toMatch(/<style[^>]* nonce="abc123"[^>]*>:root/);
 });
 
+it("sends a provider's full script once, after skeletons Solid could drop", async () => {
+  const [, shell, ...rest] = await serve("streamed");
+  expect(count(shell!, 'aria-busy="true"')).toBe(2);
+  expect(count(shell!, INLINE_STUB)).toBe(2);
+  expect(count(shell!, INLINE_SCRIPT)).toBe(1);
+  expect(shell!.lastIndexOf(INLINE_STUB)).toBeLessThan(
+    shell!.indexOf(INLINE_SCRIPT),
+  );
+  expect(rest.join("")).not.toContain(INLINE_SCRIPT);
+});
+
 it("gives a provider inside another its nonce", () => {
   const html = renderToString(() =>
     createComponent(SkulletProvider, {

@@ -130,6 +130,25 @@ export const pages: Record<string, () => SolidElement> = {
         );
       },
     }),
+  // Two skeletons under a provider, each waiting on its own data
+  streamed: () =>
+    createComponent(SkulletProvider, {
+      get children() {
+        return page(() => [
+          ...[fetched(), fetched()].map((user) =>
+            createComponent(Skeleton<User>, {
+              get data() {
+                return user();
+              },
+              sample: SAMPLE,
+              onReveal: () => log.push("revealed"),
+              children: card,
+            }),
+          ),
+          after(),
+        ]);
+      },
+    }),
 };
 
 /** The script a page needs in its head to hydrate, then the page: as it's streamed, or whole for `string:<name>`. */

@@ -131,6 +131,28 @@ it("reveals content that streams in after hydrating", async () => {
   expect(log).toEqual(["revealed", "clicked Ada Lovelace"]);
 });
 
+it("draws every skeleton from the one script after them, then hydrates", async () => {
+  // Left by an earlier test, as a new page would have none
+  Reflect.deleteProperty(window, Symbol.for("skullet.boot"));
+  const [head, shell, ...rest] = await serve("streamed");
+  parse(head! + shell!, container);
+  await expect.poll(() => bonesIn(container).length).toBe(2);
+
+  start("streamed");
+  await settle();
+  expect(bonesIn(container)).toHaveLength(2);
+  parse(rest.join(""), container);
+  await expect.poll(() => log).toEqual(["revealed", "revealed"]);
+  await settle();
+  expectNoMismatch();
+  const buttons = [...container.querySelectorAll("button")];
+  expect(buttons.map((button) => button.textContent)).toEqual([
+    ADA.name,
+    ADA.name,
+  ]);
+  expect(container.textContent).toContain("after");
+});
+
 it.each(["after", "before"])(
   "reveals only once a stream ending %s hydration has filled it",
   async (when) => {
