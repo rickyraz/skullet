@@ -2,6 +2,7 @@ import {
   createComponent,
   createEffect,
   createMemo,
+  createRoot,
   isHydrating,
   isPending,
   Loading,
@@ -76,6 +77,7 @@ export function Skeleton<T>(props: SkeletonProps<T>): SolidElement {
   let content!: HTMLElement;
   let loading: HTMLElement | undefined;
   let holder: HTMLElement | undefined;
+  let dropGhost: (() => void) | undefined;
 
   // `pending` while a read of `data` isn't ready, when only the sample can be drawn
   const skeleton = (pending: boolean) => {
@@ -100,17 +102,20 @@ export function Skeleton<T>(props: SkeletonProps<T>): SolidElement {
           () => [
             element("div", { [ATTR_GHOST]: "" }, () =>
               // Whatever else its children wait for would hold the page: a skeleton without them is drawn from memory
-              createComponent(Loading, {
-                get children() {
-                  return createComponent(When, {
-                    get when() {
-                      return !driven || value() != null;
-                    },
-                    get children() {
-                      return props.children(value as Accessor<T>);
-                    },
-                  });
-                },
+              createRoot((drop) => {
+                dropGhost = drop;
+                return createComponent(Loading, {
+                  get children() {
+                    return createComponent(When, {
+                      get when() {
+                        return !driven || value() != null;
+                      },
+                      get children() {
+                        return props.children(value as Accessor<T>);
+                      },
+                    });
+                  },
+                });
               }),
             ),
             element("div", { [ATTR_SNAPSHOT]: "" }),
@@ -204,6 +209,12 @@ export function Skeleton<T>(props: SkeletonProps<T>): SolidElement {
       if (holder && loading && content.contains(holder)) {
         // Out of Solid's hands, so it can fade; the content stays in the page, where a stream can find it
         content.hidden = true;
+        // Still waiting on more than the sample: its HTML would stream into a skeleton Solid no longer has, so it's drawn without
+        const late = holder.querySelectorAll('template[id^="pl-"]');
+        if (late.length) {
+          dropGhost?.();
+          for (const node of late) node.remove();
+        }
         // Claimed already, and Solid would look for them again as the content streams in
         for (const node of holder.querySelectorAll("[_hk]")) {
           node.removeAttribute("_hk");
