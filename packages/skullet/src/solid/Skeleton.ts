@@ -2,6 +2,7 @@ import {
   createComponent,
   createEffect,
   createMemo,
+  isHydrating,
   isPending,
   Loading,
   onCleanup,
@@ -52,12 +53,23 @@ const When = Show as (props: {
   children: SolidElement;
 }) => SolidElement;
 
+// Never settles: what reads it waits, as for a fetch, until there's a value to run again with
+const never = new Promise<never>(() => {});
+
 /** A skeleton of its children while `data` loads, then a crossfade to them. */
 export function Skeleton<T>(props: SkeletonProps<T>): SolidElement {
   const config = useContext(SkulletContext);
   const driven = "data" in props;
+  // Whether children are created before there's data, so what they fetch doesn't wait for it.
+  // Not on a server, where a read that never settles would hold the stream, nor hydrating, which has to make the same tree,
+  // nor with `loading`, whose skeleton is drawn from `data`
+  const eager =
+    driven && !isServer && !isHydrating() && !untrack(() => props.loading);
   // Kept when `data` goes back to null, so children never read a missing value
-  const held = createMemo<T | null | undefined>((last) => props.data ?? last);
+  const held = createMemo<T | null | undefined>((last) => {
+    const value = props.data;
+    return value ?? last ?? (eager ? (never as never) : value);
+  });
 
   let host!: HTMLElement;
   let pane!: HTMLElement;
@@ -125,7 +137,9 @@ export function Skeleton<T>(props: SkeletonProps<T>): SolidElement {
             get children() {
               const begun = createMemo<boolean>(
                 (was) =>
-                  was || (!props.loading && (!driven || props.data != null)),
+                  was ||
+                  eager ||
+                  (!props.loading && (!driven || props.data != null)),
               );
               return createComponent(When, {
                 get when() {
@@ -135,7 +149,9 @@ export function Skeleton<T>(props: SkeletonProps<T>): SolidElement {
                   return skeleton(false);
                 },
                 get children() {
-                  return props.children(held as Accessor<T>);
+                  const children = props.children(held as Accessor<T>);
+                  // Keeps the boundary closed until there's data: once open, a first read of missing data would hold whatever else on the page changed with it
+                  return eager ? [children, () => (held(), "")] : children;
                 },
               });
             },
